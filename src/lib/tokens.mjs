@@ -15,11 +15,14 @@ const TOKEN_RE = /\{\{\s*([^}]+?)\s*\}\}/g;
 
 function getBookLink(book, cleanSiteUrl) {
   if (book?.store_links && typeof book.store_links === "object") {
-    if (typeof book.store_links.primary === "string" && book.store_links.primary.trim()) {
+    if (
+      typeof book.store_links.primary === "string" &&
+      /^https?:\/\//i.test(book.store_links.primary.trim())
+    ) {
       return book.store_links.primary.trim();
     }
     for (const val of Object.values(book.store_links)) {
-      if (typeof val === "string" && val.trim()) {
+      if (typeof val === "string" && /^https?:\/\//i.test(val.trim())) {
         return val.trim();
       }
     }

@@ -187,7 +187,7 @@ function normalizeChapterHeading(rawBlock) {
     .map((l) => l.trim().replace(/^#+\s*/, ""))
     .filter(Boolean);
   if (!parts.length) return "Chapter 1 Excerpt";
-  const head = parts[0].replace(/^CHAPTER\b/i, "Chapter");
+  const head = parts[0].replace(/\b([A-Z])([A-Z]+)\b/g, (_, first, rest) => first + rest.toLowerCase());
   return parts.length > 1 ? `${head} · ${parts.slice(1).join(" ")}` : head;
 }
 
@@ -200,7 +200,7 @@ function normalizeChapterHeading(rawBlock) {
  * @param {number} [maxParagraphs]
  * @returns {{ sample_title: string, sample_excerpt: string[] } | null}
  */
-export function extractSampleExcerptFromTxt(rawTxt, spoilerGuard = {}, status = "published", maxParagraphs = 6) {
+export function extractSampleExcerptFromTxt(rawTxt, spoilerGuard = {}, status = "published", maxParagraphs = 12) {
   const normalized = String(rawTxt || "").replace(/\r\n/g, "\n").trim();
   if (!normalized) return null;
 

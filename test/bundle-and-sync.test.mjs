@@ -315,7 +315,7 @@ test("bundle: importAuthorBundle ingests valid fixture, copies assets, and rejec
     { antagonist_name: "Dr. Alistair Fenwick" },
     "drafting",
   );
-  assert.equal(sampleExtract.sample_title, "Chapter ONE · The Harbor");
+  assert.equal(sampleExtract.sample_title, "Chapter One · The Harbor");
   assert.deepEqual(sampleExtract.sample_excerpt, ["Fog drifted over the pier."]);
 
   const catalog = JSON.parse(fs.readFileSync(path.join(siteDir, "content/catalog.json"), "utf8"));

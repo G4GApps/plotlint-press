@@ -1131,6 +1131,17 @@ test("Dashboard CMS CRUD, spoiler guard, test-send, media upload, dry-run, and D
     const demoOverviewJson = await demoOverviewRes.json();
     assert.ok(Array.isArray(demoOverviewJson.spoilerRules));
     assert.ok(demoOverviewJson.spoilerRules.length >= 1);
+    assert.ok(demoOverviewJson.engagement && typeof demoOverviewJson.engagement.opens === "number");
+    assert.ok(typeof demoOverviewJson.booksCount === "number");
+
+    const demoBooksRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/books"),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoBooksRes.status, 200);
+    const demoBooksJson = await demoBooksRes.json();
+    assert.ok(Array.isArray(demoBooksJson.items) && demoBooksJson.items.length >= 1);
 
     const nonDemoThemeRes = await worker.fetch(
       new Request("https://claravance.example/?theme=midnight-ink"),

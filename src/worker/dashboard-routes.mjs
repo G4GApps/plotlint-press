@@ -288,18 +288,26 @@ export async function handleDashboardRequest(request, env, ctx) {
     const repRow = await env.DB.prepare(
       "SELECT COUNT(*) AS cnt FROM social_replies WHERE status IN ('new', 'held')",
     ).first();
+    const evRows =
+      (await env.DB.prepare("SELECT type, COUNT(*) AS cnt FROM events GROUP BY type").all())?.results || [];
+    const linkRow = await env.DB.prepare(
+      "SELECT COALESCE(SUM(clicks), 0) AS clicks, COUNT(*) AS links_count FROM links",
+    ).first();
+    const booksRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM books_catalog").first();
     const spoilerRules = await loadActiveSpoilerRules(env);
 
-    const toMap = (rows) => {
+    const toMap = (rows, keyField = "status") => {
       const m = {};
-      for (const r of rows) m[r.status] = Number(r.cnt || 0);
+      for (const r of rows) m[r[keyField]] = Number(r.cnt || 0);
       return m;
     };
     const subM = toMap(subRows);
     const nlM = toMap(nlRows);
     const socM = toMap(socRows);
+    const evM = toMap(evRows, "type");
 
     return jsonResponse({
+      booksCount: Number(booksRow?.cnt || 0),
       subscribers: {
         active: subM.active || 0,
         pending: subM.pending || 0,
@@ -317,6 +325,14 @@ export async function handleDashboardRequest(request, env, ctx) {
       replies: {
         open: Number(repRow?.cnt || 0),
       },
+      engagement: {
+        opens: evM.open || 0,
+        clicks: evM.click || 0,
+        bounces: evM.bounce || 0,
+        complaints: evM.complaint || 0,
+        trackedLinks: Number(linkRow?.links_count || 0),
+        linkClicks: Number(linkRow?.clicks || 0),
+      },
       spoilerRules: spoilerRules.map((r) => ({
         book_id: r.book_id,
         title: r.title,
@@ -325,6 +341,40 @@ export async function handleDashboardRequest(request, env, ctx) {
         sample_term: r.antagonist_name || r.terms[0] || "",
       })),
     });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/books") {
+    const res = await env.DB.prepare(
+      "SELECT * FROM books_catalog ORDER BY series_slug ASC, number ASC",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "POST" && path.startsWith("/api/dashboard/books/")) {
+    const bookId = decodeURIComponent(path.slice("/api/dashboard/books/".length));
+    const existing = await env.DB.prepare("SELECT * FROM books_catalog WHERE book_id = ?")
+      .bind(bookId)
+      .first();
+    if (!existing) {
+      return jsonResponse({ ok: false, error: "Book not found" }, 404);
+    }
+    const body = await parseJsonBody(request);
+    const validStatuses = new Set(["planned", "drafting", "ready", "published"]);
+    const nextStatus = validStatuses.has(body.status) ? body.status : existing.status;
+    const nextBlurb = typeof body.blurb === "string" ? body.blurb.trim() : existing.blurb;
+    let nextStoreLinks = existing.store_links;
+    if (body.store_links && typeof body.store_links === "object" && !Array.isArray(body.store_links)) {
+      nextStoreLinks = JSON.stringify(body.store_links);
+    }
+    await env.DB.prepare(
+      "UPDATE books_catalog SET status = ?, blurb = ?, store_links = ?, updated_at = ? WHERE book_id = ?",
+    )
+      .bind(nextStatus, nextBlurb, nextStoreLinks, nowIso, bookId)
+      .run();
+    const updated = await env.DB.prepare("SELECT * FROM books_catalog WHERE book_id = ?")
+      .bind(bookId)
+      .first();
+    return jsonResponse({ ok: true, item: updated });
   }
 
   if (method === "GET" && path === "/api/dashboard/settings") {

@@ -31,7 +31,7 @@ function formatDate(iso) {
 
 function formatBookStatus(status) {
   const s = String(status || "").toLowerCase();
-  if (s === "published") return "Available Now";
+  if (s === "published") return "Published";
   if (s === "ready") return "Ready";
   if (s === "drafting") return "Forthcoming · Spoiler Embargo";
   if (s === "planned") return "Planned · Spoiler Embargo";
@@ -1114,6 +1114,11 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
       ? `<div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-top:1rem;">${actionButtons.join("\n")}</div>`
       : ""
   }
+  ${
+    config?.demo_mode && linkEntries.length === 0 && book.status === "published"
+      ? `<p class="muted" style="margin-top:0.85rem;margin-bottom:0;">Demo edition: on your own PlotLint Press site, retailer and direct-store buy buttons (Amazon, Apple Books, Kobo, Bookshop.org, Payhip, or Shopify) render here automatically from <code>store_links</code> with <code>/c/</code> click tracking.</p>`
+      : ""
+  }
 </div>`;
 
   const excerptSection = sampleParagraphs.length
@@ -1353,12 +1358,7 @@ export function renderAboutPage({ config, books = [], announcements = [] }) {
     </div>
   </div>
 </section>
-${orderHtml}
-<section class="card section">
-  <h2>About This Publication Stack</h2>
-  <p>This author reading room runs on <strong>PlotLint Press</strong> &mdash; an open-source Cloudflare Workers publishing platform with D1 catalog sync, reader dispatches, multi-network social scheduling, and series-aware spoiler guards.</p>
-  <p style="margin-bottom:0;"><a href="https://plotlint.com">Learn more at PlotLint &rarr;</a></p>
-</section>`;
+${orderHtml}`;
 
   const personLd = {
     "@context": "https://schema.org",
@@ -1556,7 +1556,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
       <div>
         <strong>Interactive Read-Only Admin Tour</strong>
-        <p class="muted" style="margin:0.25rem 0 0;">All 9 tabs below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Run Scheduler Dry-Run</strong> or test the <strong>Spoiler Guard Sandbox</strong> against active embargoed book rules. Database writes and real sends remain disabled.</p>
+        <p class="muted" style="margin:0.25rem 0 0;">All 10 tabs below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Run Scheduler Dry-Run</strong> or test the <strong>Spoiler Guard Sandbox</strong> against active embargoed book rules. Database writes and real sends remain disabled.</p>
       </div>
       <a class="btn btn-sm" href="https://plotlint.com/pricing">Launch Your Author Site &rarr;</a>
     </div>
@@ -1577,6 +1577,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
   <section id="app-panel" style="${authenticated ? "" : "display:none;"}">
     <div id="dash-tabs" role="tablist" aria-label="Dashboard sections" style="display:flex;flex-wrap:wrap;gap:0.5rem;margin:1.25rem 0;">
       <button id="dash-tab-overview" class="btn btn-sm" data-tab="overview" role="tab" aria-selected="true" aria-controls="dash-view" type="button">Overview</button>
+      <button id="dash-tab-books" class="btn btn-sm btn-outline" data-tab="books" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Books</button>
       <button id="dash-tab-posts" class="btn btn-sm btn-outline" data-tab="posts" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Posts</button>
       <button id="dash-tab-newsletters" class="btn btn-sm btn-outline" data-tab="newsletters" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Newsletters</button>
       <button id="dash-tab-social" class="btn btn-sm btn-outline" data-tab="social" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Social Queue</button>
@@ -1685,9 +1686,11 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           : "No unpublished embargo rules currently active in D1 books_catalog.";
         var leakDisabled = cachedSpoilerRules.length === 0 ? " disabled" : "";
         dashView.innerHTML = "<h2>Overview</h2><div class=\\"grid\\">" +
+          "<div class=\\"card\\"><strong>Catalog</strong><p>" + esc(o.booksCount || 0) + " book(s) synced</p></div>" +
           "<div class=\\"card\\"><strong>Subscribers</strong><p>" + esc(o.subscribers.active) + " active / " + esc(o.subscribers.pending) + " pending</p></div>" +
           "<div class=\\"card\\"><strong>Newsletters</strong><p>" + esc(o.newsletters.queued) + " queued / " + esc(o.newsletters.sent) + " sent</p></div>" +
           "<div class=\\"card\\"><strong>Social Queue</strong><p>" + esc(o.social.queued) + " queued / " + esc(o.social.posted) + " posted / " + esc(o.social.failed) + " failed</p></div>" +
+          "<div class=\\"card\\"><strong>Email &amp; Link Engagement</strong><p>" + esc(o.engagement ? o.engagement.opens : 0) + " opens / " + esc(o.engagement ? (o.engagement.clicks || o.engagement.linkClicks || 0) : 0) + " tracked clicks</p></div>" +
           "<div class=\\"card\\"><strong>Open Replies</strong><p>" + esc(o.replies.open) + " awaiting review</p></div>" +
           "</div>" +
           "<div style=\\"margin-top:1.25rem;\\">" +
@@ -1706,6 +1709,42 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "</div>" +
           "<div id=\\"spoiler-check-out\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin-top:0.75rem;\\"></div>" +
           "</div>";
+      } else if (tab === "books") {
+        var bRes = await api("/api/dashboard/books");
+        dashView.innerHTML = "<h2>Catalog &amp; Store Links</h2>" +
+          ((bRes.items || []).map(function (b) {
+            var sl = {};
+            var sg = {};
+            var art = {};
+            try { sl = typeof b.store_links === "string" ? JSON.parse(b.store_links || "{}") : (b.store_links || {}); } catch (e) {}
+            try { sg = typeof b.spoiler_guard === "string" ? JSON.parse(b.spoiler_guard || "{}") : (b.spoiler_guard || {}); } catch (e) {}
+            try { art = typeof b.artifacts === "string" ? JSON.parse(b.artifacts || "{}") : (b.artifacts || {}); } catch (e) {}
+            var terms = [];
+            if (sg.antagonist_name) terms.push(sg.antagonist_name);
+            if (Array.isArray(sg.forbidden_terms)) terms = terms.concat(sg.forbidden_terms);
+            var uniqTerms = terms.filter(function (t, idx) { return t && terms.indexOf(t) === idx; });
+            var artParts = [];
+            if (art.epub_path) artParts.push("EPUB: " + art.epub_path);
+            if (art.txt_path) artParts.push("TXT: " + art.txt_path);
+            if (Array.isArray(art.sample_excerpt) && art.sample_excerpt.length) artParts.push("Auto Excerpt: " + art.sample_excerpt.length + " paragraphs");
+            return "<form class=\\"card book-edit-form\\" data-book-id=\\"" + esc(b.book_id) + "\\" style=\\"margin-bottom:0.85rem;\\">" +
+              "<div style=\\"display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;align-items:center;\\">" +
+              "<strong>" + esc(b.series_title || b.series_slug) + " #" + esc(b.number) + ": " + esc(b.title) + "</strong>" +
+              "<span class=\\"badge\\">" + esc(b.status) + "</span>" +
+              "</div>" +
+              "<div class=\\"muted\\" style=\\"margin:0.3rem 0 0.6rem;\\">" + esc(b.word_count || 0) + " words &middot; " + esc(b.chapter_count || 0) + " chapters &middot; " + esc(b.scene_count || 0) + " scenes" + (artParts.length ? " &middot; " + esc(artParts.join(" | ")) : "") + "</div>" +
+              (uniqTerms.length ? "<p class=\\"muted\\" style=\\"color:var(--danger);margin:0 0 0.6rem;\\">Spoiler Guard Terms: " + esc(uniqTerms.join(", ")) + "</p>" : "") +
+              "<div style=\\"display:grid;gap:0.5rem;\\">" +
+              "<label class=\\"muted\\">Blurb <textarea name=\\"blurb\\" rows=\\"2\\" style=\\"padding:0.45rem;\\">" + esc(b.blurb || "") + "</textarea></label>" +
+              "<div class=\\"dash-grid-2\\">" +
+              "<label class=\\"muted\\">Status <select name=\\"status\\" style=\\"padding:0.45rem;\\">" +
+              ["published", "ready", "drafting", "planned"].map(function (st) { return "<option value=\\"" + st + "\\"" + (b.status === st ? " selected" : "") + ">" + st + "</option>"; }).join("") +
+              "</select></label>" +
+              "<label class=\\"muted\\">Store Links JSON <input name=\\"store_links\\" value=\\"" + esc(JSON.stringify(sl)) + "\\" style=\\"padding:0.45rem;\\"></label>" +
+              "</div>" +
+              "<div><button class=\\"btn btn-sm\\" type=\\"submit\\">Save Book Metadata</button> <a class=\\"btn btn-sm btn-outline\\" href=\\"/books/" + esc(b.book_id) + "\\">View Public Page</a></div>" +
+              "</div></form>";
+          }).join("") || "<p class=\\"muted\\">No books cataloged yet.</p>");
       } else if (tab === "posts") {
         var pRes = await api("/api/dashboard/posts");
         cachedPosts = pRes.items || [];
@@ -2045,7 +2084,23 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
   dashView.addEventListener("submit", async function (e) {
     e.preventDefault();
     try {
-      if (e.target && e.target.id === "post-form") {
+      if (e.target && e.target.classList && e.target.classList.contains("book-edit-form")) {
+        var bid = e.target.getAttribute("data-book-id");
+        var fdB = new FormData(e.target);
+        var slParsed = {};
+        try { slParsed = JSON.parse(String(fdB.get("store_links") || "{}")); } catch (je) { slParsed = {}; }
+        await api("/api/dashboard/books/" + encodeURIComponent(bid), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            status: String(fdB.get("status") || "published"),
+            blurb: String(fdB.get("blurb") || "").trim(),
+            store_links: slParsed
+          })
+        });
+        await loadTab("books");
+        setStatus("Book metadata saved.");
+      } else if (e.target && e.target.id === "post-form") {
         var fd = new FormData(e.target);
         var idVal = String(fd.get("id") || "").trim();
         var payload = {
