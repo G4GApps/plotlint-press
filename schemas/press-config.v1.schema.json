@@ -11,6 +11,8 @@
     "site_title": {"type": "string"},
     "newsletter_name": {"type": "string"},
     "tagline": {"type": "string"},
+    "subscribe_blurb": {"type": "string"},
+    "newsletter_blurb": {"type": "string"},
     "accent_color": {"type": "string"},
     "theme": {
       "type": "string",
@@ -25,6 +27,10 @@
         "slug": {"type": "string"},
         "tagline": {"type": "string"},
         "bio": {"type": "string"},
+        "about": {
+          "type": ["string", "array"],
+          "items": {"type": "string"}
+        },
         "website": {"type": "string"}
       }
     },

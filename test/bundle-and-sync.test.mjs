@@ -308,6 +308,16 @@ test("bundle: importAuthorBundle ingests valid fixture, copies assets, and rejec
   assert.equal(res.postCount, 1);
   assert.equal(res.spoilerRuleCount, 2);
 
+  // Sample excerpt extraction from .txt respects scene breaks & spoiler guard
+  const { extractSampleExcerptFromTxt } = await import("../src/lib/bundle.mjs");
+  const sampleExtract = extractSampleExcerptFromTxt(
+    "CHAPTER ONE\nThe Harbor\n\nFog drifted over the pier.\n\nSecret line with Dr. Alistair Fenwick here.\n\n* * *\n\nScene two text.",
+    { antagonist_name: "Dr. Alistair Fenwick" },
+    "drafting",
+  );
+  assert.equal(sampleExtract.sample_title, "Chapter ONE · The Harbor");
+  assert.deepEqual(sampleExtract.sample_excerpt, ["Fog drifted over the pier."]);
+
   const catalog = JSON.parse(fs.readFileSync(path.join(siteDir, "content/catalog.json"), "utf8"));
   assert.equal(catalog.books[0].series_title, "Brass Harbor Mysteries");
   assert.equal(catalog.books[0].cover_path, "/assets/brass-harbor-1/copper-compass.png");

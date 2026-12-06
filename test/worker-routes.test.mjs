@@ -1114,6 +1114,60 @@ test("Dashboard CMS CRUD, spoiler guard, test-send, media upload, dry-run, and D
       {},
     );
     assert.equal(demoDryRes.status, 200);
+
+    // Interactive DEMO_MODE tour: /dashboard unlocked without credentials, /about + ?theme work, spoiler-check & masked subscribers
+    const demoDashHtmlRes = await worker.fetch(new Request("https://claravance.example/dashboard"), demoEnv, {});
+    assert.equal(demoDashHtmlRes.status, 200);
+    const demoDashHtml = await demoDashHtmlRes.text();
+    assert.match(demoDashHtml, /data-authenticated="true"/);
+    assert.match(demoDashHtml, /Live Spoiler Guard Sandbox/);
+
+    const demoOverviewRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/overview"),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoOverviewRes.status, 200);
+    const demoOverviewJson = await demoOverviewRes.json();
+    assert.ok(Array.isArray(demoOverviewJson.spoilerRules));
+    assert.ok(demoOverviewJson.spoilerRules.length >= 1);
+
+    const nonDemoThemeRes = await worker.fetch(
+      new Request("https://claravance.example/?theme=midnight-ink"),
+      env,
+      {},
+    );
+    assert.match(await nonDemoThemeRes.text(), /data-theme="editorial-paper"/);
+
+    const demoSubsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/subscribers"),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoSubsRes.status, 200);
+    const demoSubsJson = await demoSubsRes.json();
+    assert.ok(Array.isArray(demoSubsJson.items));
+    if (demoSubsJson.items.length > 0) {
+      assert.match(demoSubsJson.items[0].email, /•••/);
+    }
+
+    const demoSpoilerHitRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/spoiler-check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "Wait until Valen Thorn enters the harbor!" }),
+      }),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoSpoilerHitRes.status, 200);
+    assert.equal((await demoSpoilerHitRes.json()).blocked, true);
+
+    const aboutRes = await worker.fetch(new Request("https://claravance.example/about?theme=coastal-slate"), demoEnv, {});
+    assert.equal(aboutRes.status, 200);
+    const aboutHtml = await aboutRes.text();
+    assert.match(aboutHtml, /About Clara Vance/);
+    assert.match(aboutHtml, /data-theme="coastal-slate"/);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();

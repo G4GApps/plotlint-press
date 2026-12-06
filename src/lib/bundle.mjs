@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "./markdown.mjs";
+import { findSpoilerHits } from "./tokens.mjs";
 
 const VALID_BOOK_STATUSES = new Set(["planned", "drafting", "ready", "published"]);
 
@@ -180,6 +181,82 @@ function formatFrontmatterMarkdown(data, body) {
   return `${lines.join("\n")}${cleanBody}${cleanBody.endsWith("\n") ? "" : "\n"}`;
 }
 
+function normalizeChapterHeading(rawBlock) {
+  const parts = String(rawBlock || "")
+    .split(/\n+/)
+    .map((l) => l.trim().replace(/^#+\s*/, ""))
+    .filter(Boolean);
+  if (!parts.length) return "Chapter 1 Excerpt";
+  const head = parts[0].replace(/^CHAPTER\b/i, "Chapter");
+  return parts.length > 1 ? `${head} · ${parts.slice(1).join(" ")}` : head;
+}
+
+/**
+ * Automatically extract a spoiler-safe Chapter 1 opening excerpt from plain-text manuscript output.
+ * Stops at scene breaks, Chapter 2, or any paragraph matching unpublished spoiler_guard terms.
+ * @param {string} rawTxt
+ * @param {object} [spoilerGuard]
+ * @param {string} [status]
+ * @param {number} [maxParagraphs]
+ * @returns {{ sample_title: string, sample_excerpt: string[] } | null}
+ */
+export function extractSampleExcerptFromTxt(rawTxt, spoilerGuard = {}, status = "published", maxParagraphs = 6) {
+  const normalized = String(rawTxt || "").replace(/\r\n/g, "\n").trim();
+  if (!normalized) return null;
+
+  const blocks = normalized
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (!blocks.length) return null;
+
+  let startIdx = 0;
+  let sampleTitle = "Chapter 1 Excerpt";
+  const ch1Idx = blocks.findIndex((b) => /^(?:#+\s*)?CHAPTER\s+(?:ONE|1)\b/im.test(b));
+  if (ch1Idx >= 0) {
+    sampleTitle = normalizeChapterHeading(blocks[ch1Idx]);
+    startIdx = ch1Idx + 1;
+  } else {
+    while (
+      startIdx < blocks.length &&
+      (/^(?:copyright\b|©|all rights reserved|by\s+)/im.test(blocks[startIdx]) ||
+        blocks[startIdx].split("\n").length > 2 && startIdx === 0)
+    ) {
+      startIdx++;
+    }
+  }
+
+  const ruleTerms = [];
+  if (spoilerGuard && typeof spoilerGuard === "object") {
+    if (spoilerGuard.antagonist_name) ruleTerms.push(String(spoilerGuard.antagonist_name));
+    if (Array.isArray(spoilerGuard.forbidden_terms)) {
+      for (const t of spoilerGuard.forbidden_terms) {
+        if (t) ruleTerms.push(String(t));
+      }
+    }
+  }
+  const activeRules =
+    status !== "published" && ruleTerms.length > 0
+      ? [{ book_id: "excerpt-guard", status, forbidden_terms: ruleTerms }]
+      : [];
+
+  const excerpt = [];
+  for (let i = startIdx; i < blocks.length && excerpt.length < maxParagraphs; i++) {
+    const blk = blocks[i];
+    if (/^(?:\*\s*){3,}$|^-{3,}$/.test(blk)) break;
+    if (/^(?:#+\s*)?CHAPTER\s+(?:TWO|2|THREE|3)\b/im.test(blk)) break;
+    const flat = blk.replace(/\s*\n\s*/g, " ").trim();
+    if (!flat) continue;
+    if (activeRules.length > 0 && findSpoilerHits(flat, activeRules).length > 0) {
+      break;
+    }
+    excerpt.push(flat);
+  }
+
+  if (!excerpt.length) return null;
+  return { sample_title: sampleTitle, sample_excerpt: excerpt };
+}
+
 function copyBundleAsset(bundleDir, siteDir, bookId, rawAssetPath) {
   if (!isNonEmptyString(rawAssetPath)) return rawAssetPath ?? null;
   if (/^(?:https?:\/\/|\/assets\/)/i.test(rawAssetPath.trim())) {
@@ -283,6 +360,21 @@ export async function importAuthorBundle(bundlePath, siteDir) {
     for (const key of ["epub_path", "txt_path", "print_pdf_path"]) {
       if (key in nextArtifacts && nextArtifacts[key]) {
         nextArtifacts[key] = copyBundleAsset(bundleDir, absSiteDir, book.book_id, nextArtifacts[key]);
+      }
+    }
+    if (!Array.isArray(nextArtifacts.sample_excerpt) || nextArtifacts.sample_excerpt.length === 0) {
+      const txtRel = typeof nextArtifacts.txt_path === "string" ? nextArtifacts.txt_path.replace(/^\/+/, "") : "";
+      const txtOnSite = txtRel ? path.join(absSiteDir, "public", txtRel) : "";
+      if (txtOnSite && fs.existsSync(txtOnSite) && fs.statSync(txtOnSite).isFile()) {
+        const extracted = extractSampleExcerptFromTxt(
+          fs.readFileSync(txtOnSite, "utf8"),
+          book.spoiler_guard || {},
+          book.status || "published",
+        );
+        if (extracted) {
+          nextArtifacts.sample_title = nextArtifacts.sample_title || extracted.sample_title;
+          nextArtifacts.sample_excerpt = extracted.sample_excerpt;
+        }
       }
     }
     return {

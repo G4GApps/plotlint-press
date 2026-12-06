@@ -3,6 +3,7 @@ import path from "node:path";
 import { parseFrontmatter, renderMarkdown, estimateReadTime } from "./markdown.mjs";
 import { sha256Hex } from "./crypto.mjs";
 import { resolveTokens } from "./tokens.mjs";
+import { extractSampleExcerptFromTxt } from "./bundle.mjs";
 
 /**
  * Format a JS value as a SQLite literal for SQL emission.
@@ -258,24 +259,44 @@ export async function buildSyncPlan(siteDir, nowIso = new Date().toISOString().r
   // 1. Books
   const rawBooks = Array.isArray(catalog.books) ? [...catalog.books] : [];
   rawBooks.sort((a, b) => String(a.book_id).localeCompare(String(b.book_id)));
-  const books = rawBooks.map((b) => ({
-    book_id: String(b.book_id),
-    series_slug: String(b.series_slug),
-    series_title: b.series_title || seriesBySlug.get(b.series_slug) || null,
-    number: Number(b.number ?? 1),
-    title: String(b.title),
-    subtitle: b.subtitle ?? null,
-    status: String(b.status || "planned"),
-    blurb: b.blurb ?? null,
-    cover_path: b.cover_path ?? null,
-    word_count: Number(b.word_count ?? 0),
-    scene_count: Number(b.scene_count ?? 0),
-    chapter_count: Number(b.chapter_count ?? 0),
-    store_links: JSON.stringify(b.store_links || {}),
-    artifacts: JSON.stringify(b.artifacts || {}),
-    spoiler_guard: JSON.stringify(b.spoiler_guard || {}),
-    updated_at: nowIso,
-  }));
+  const books = rawBooks.map((b) => {
+    const artifacts = b.artifacts && typeof b.artifacts === "object" ? { ...b.artifacts } : {};
+    if (!Array.isArray(artifacts.sample_excerpt) || artifacts.sample_excerpt.length === 0) {
+      const txtPath = typeof artifacts.txt_path === "string" ? artifacts.txt_path.trim() : "";
+      if (txtPath.startsWith("/")) {
+        const diskTxt = path.join(absSiteDir, "public", txtPath.replace(/^\/+/, ""));
+        if (fs.existsSync(diskTxt) && fs.statSync(diskTxt).isFile()) {
+          const extracted = extractSampleExcerptFromTxt(
+            fs.readFileSync(diskTxt, "utf8"),
+            b.spoiler_guard || {},
+            String(b.status || "planned"),
+          );
+          if (extracted) {
+            artifacts.sample_title = artifacts.sample_title || extracted.sample_title;
+            artifacts.sample_excerpt = extracted.sample_excerpt;
+          }
+        }
+      }
+    }
+    return {
+      book_id: String(b.book_id),
+      series_slug: String(b.series_slug),
+      series_title: b.series_title || seriesBySlug.get(b.series_slug) || null,
+      number: Number(b.number ?? 1),
+      title: String(b.title),
+      subtitle: b.subtitle ?? null,
+      status: String(b.status || "planned"),
+      blurb: b.blurb ?? null,
+      cover_path: b.cover_path ?? null,
+      word_count: Number(b.word_count ?? 0),
+      scene_count: Number(b.scene_count ?? 0),
+      chapter_count: Number(b.chapter_count ?? 0),
+      store_links: JSON.stringify(b.store_links || {}),
+      artifacts: JSON.stringify(artifacts),
+      spoiler_guard: JSON.stringify(b.spoiler_guard || {}),
+      updated_at: nowIso,
+    };
+  });
 
   const posts = [];
   const newsletters = [];

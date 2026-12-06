@@ -29,6 +29,16 @@ function formatDate(iso) {
   return d.toISOString().slice(0, 10);
 }
 
+function formatBookStatus(status) {
+  const s = String(status || "").toLowerCase();
+  if (s === "published") return "Available Now";
+  if (s === "ready") return "Ready";
+  if (s === "drafting") return "Forthcoming · Spoiler Embargo";
+  if (s === "planned") return "Planned · Spoiler Embargo";
+  if (s === "upcoming") return "Upcoming · Spoiler Embargo";
+  return status || "Book";
+}
+
 function mediaSrc(pathVal) {
   if (!pathVal) return "";
   if (/^https?:\/\//i.test(pathVal) || pathVal.startsWith("/")) return pathVal;
@@ -93,6 +103,8 @@ export function renderLayout({
   const authorName = config?.author?.name || siteTitle;
   const newsletterName = config?.newsletter_name || `${authorName} Dispatches`;
   const tagline = config?.tagline || config?.author?.tagline || "";
+  const subscribeBlurb =
+    config?.subscribe_blurb || "New release alerts and behind-the-scenes letters — zero spoilers, ever.";
   const theme = resolveTheme(config);
   const accent = resolveAccessibleAccent(config?.accent_color, theme);
   const pageTitle =
@@ -121,8 +133,34 @@ export function renderLayout({
   const twitterCard = ogType === "book" && !isOgBanner ? "summary" : resolvedOgImage ? "summary_large_image" : "summary";
   const turnstileSiteKey = String(config?.turnstile_site_key || "").trim();
 
+  const demoCurrentPath = canonicalPath && canonicalPath.startsWith("/") ? canonicalPath : "/";
+  const demoThemeLink = (key, label) => {
+    const activeTheme = theme === key;
+    const href = `${demoCurrentPath}?theme=${encodeURIComponent(key)}`;
+    return `<a href="${escapeHtml(href)}" class="demo-theme-pill${activeTheme ? " is-active" : ""}"${activeTheme ? ' aria-current="true"' : ""}>${escapeHtml(label)}</a>`;
+  };
   const demoBarHtml = isDemo
-    ? `<div class="demo-bar" role="status">Live Read-Only PlotLint Press Demo &middot; Spoiler guard active</div>`
+    ? `<div class="demo-bar" role="region" aria-label="Interactive demo controls">
+  <div class="container demo-bar-inner">
+    <div class="demo-bar-meta">
+      <span class="demo-pill-live">Live Read-Only PlotLint Press Demo</span>
+      <span class="demo-guard-text">Spoiler guard active</span>
+    </div>
+    <div class="demo-bar-actions">
+      ${
+        demoCurrentPath === "/dashboard"
+          ? `<a class="demo-nav-pill" href="/">Public Author Site</a>`
+          : `<a class="demo-nav-pill" href="/dashboard">Explore Admin CMS &amp; Spoiler Guard</a>`
+      }
+      <span class="demo-theme-group" role="group" aria-label="Preview site theme">
+        ${demoThemeLink("editorial-paper", "Paper")}
+        ${demoThemeLink("coastal-slate", "Slate")}
+        ${demoThemeLink("midnight-ink", "Midnight")}
+      </span>
+      <a class="demo-cta-pill" href="https://plotlint.com/pricing">Get PlotLint Press &rarr;</a>
+    </div>
+  </div>
+</div>`
     : "";
 
   const bannerHtml = (announcements || [])
@@ -202,8 +240,8 @@ ${jsonLdScripts}
       --sage: #246a52;
       --sage-soft: #e7f4ee;
       --input-bg: #ffffff;
-      --demo-bg: #f2ece2;
-      --demo-ink: #57534e;
+      --demo-bg: #ebe3d5;
+      --demo-ink: #35302c;
       --serif: "Fraunces", Georgia, "Palatino Linotype", serif;
       --prose: "Newsreader", Georgia, "Palatino Linotype", serif;
       --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -226,7 +264,7 @@ ${jsonLdScripts}
       --sage-soft: #e7f4ee;
       --input-bg: #ffffff;
       --demo-bg: #e4ecf1;
-      --demo-ink: #4f6373;
+      --demo-ink: #273746;
     }
     [data-theme="midnight-ink"] {
       color-scheme: dark;
@@ -246,7 +284,7 @@ ${jsonLdScripts}
       --sage-soft: #182c25;
       --input-bg: #15191f;
       --demo-bg: #1a1f26;
-      --demo-ink: #9da8b6;
+      --demo-ink: #d5dde7;
     }
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
@@ -342,12 +380,63 @@ ${jsonLdScripts}
       background: var(--demo-bg);
       color: var(--demo-ink);
       font-family: var(--sans);
-      font-size: 0.78rem;
+      font-size: 0.82rem;
       font-weight: 600;
-      letter-spacing: 0.03em;
-      text-align: center;
-      padding: 0.45rem 1rem;
+      padding: 0.25rem 0;
       border-bottom: 1px solid var(--rule);
+    }
+    .demo-bar-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem 0.9rem;
+    }
+    .demo-bar-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .demo-pill-live { font-weight: 700; color: var(--ink); }
+    .demo-guard-text { font-weight: 500; color: var(--demo-ink); }
+    .demo-bar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .demo-bar a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 0.65rem;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .demo-nav-pill {
+      border: 1px solid var(--rule-strong);
+      background: var(--card);
+    }
+    .demo-theme-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+    }
+    .demo-theme-pill {
+      border: 1px solid transparent;
+      color: var(--demo-ink);
+    }
+    .demo-theme-pill.is-active {
+      background: var(--ink);
+      color: var(--paper);
+    }
+    .demo-cta-pill {
+      background: var(--accent);
+      color: var(--accent-ink) !important;
+      border: 1px solid var(--accent);
     }
     .announcement-banner {
       background: var(--ink);
@@ -665,6 +754,7 @@ ${jsonLdScripts}
           <a href="/"${canonicalPath === "/" ? ' aria-current="page"' : ""}>Home</a>
           <a href="/books"${canonicalPath === "/books" || canonicalPath.startsWith("/books/") ? ' aria-current="page"' : ""}>Books</a>
           <a href="/blog"${canonicalPath === "/blog" || canonicalPath.startsWith("/blog/") ? ' aria-current="page"' : ""}>Blog</a>
+          <a href="/about"${canonicalPath === "/about" ? ' aria-current="page"' : ""}>About</a>
           <a href="/newsletter"${canonicalPath === "/newsletter" ? ' aria-current="page"' : ""}>Newsletter</a>
         </nav>
         <button id="press-menu-btn" class="press-menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="press-mobile-nav">
@@ -677,6 +767,7 @@ ${jsonLdScripts}
         <a href="/"${canonicalPath === "/" ? ' aria-current="page"' : ""}>Home</a>
         <a href="/books"${canonicalPath === "/books" || canonicalPath.startsWith("/books/") ? ' aria-current="page"' : ""}>Books</a>
         <a href="/blog"${canonicalPath === "/blog" || canonicalPath.startsWith("/blog/") ? ' aria-current="page"' : ""}>Blog</a>
+        <a href="/about"${canonicalPath === "/about" ? ' aria-current="page"' : ""}>About</a>
         <a href="/newsletter"${canonicalPath === "/newsletter" ? ' aria-current="page"' : ""}>Newsletter</a>
       </nav>
     </div>
@@ -693,7 +784,7 @@ ${jsonLdScripts}
       </div>
       <div>
         <p class="footer-hand">Zero spoilers, ever.</p>
-        <label for="footer-subscribe-email"><strong>Subscribe to reader dispatches</strong></label>
+        <label for="footer-subscribe-email"><strong>Subscribe to reader dispatches</strong> &mdash; ${escapeHtml(subscribeBlurb)}</label>
         <form id="footer-subscribe-form" class="subscribe-form" method="post" action="/api/subscribe">
           <input id="footer-subscribe-email" type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
           <div class="hp-field" aria-hidden="true">
@@ -780,14 +871,18 @@ export function renderHomePage({ config, books = [], latestPosts = [], announcem
   const booksHtml = books.length
     ? `<div class="grid">${books
         .slice(0, 6)
-        .map(
-          (b) => `<article class="card">
+        .map((b) => {
+          const stats = [];
+          if (b.word_count > 0) stats.push(`${b.word_count.toLocaleString("en-US")} words`);
+          if (b.chapter_count > 0) stats.push(`${b.chapter_count} ch`);
+          return `<article class="card">
   ${b.cover_path ? `<img class="cover-img" src="${escapeHtml(mediaSrc(b.cover_path))}" alt="${escapeHtml(b.title)} cover">` : ""}
-  <div class="muted">${escapeHtml(b.series_title || b.series_slug)} &middot; Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(b.status)}</span></div>
+  <div class="muted">${escapeHtml(b.series_title || b.series_slug)} &middot; Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
   <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
   ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
-</article>`,
-        )
+  ${stats.length ? `<p class="muted" style="margin-bottom:0;">${escapeHtml(stats.join(" · "))}</p>` : ""}
+</article>`;
+        })
         .join("\n")}</div>`
     : `<p class="muted">No books cataloged yet.</p>`;
 
@@ -804,12 +899,14 @@ export function renderHomePage({ config, books = [], latestPosts = [], announcem
     : `<p class="muted">No published dispatches yet.</p>`;
 
   const leadBook = books[0];
+  const leadArtifacts = safeJsonParse(leadBook?.artifacts, {});
   const authorBannerHtml = `<section class="author-hero"${leadBook && leadBook.cover_path ? ' style="padding-bottom:1.5rem;margin-bottom:2rem;"' : ""}>
   ${authorPhoto ? `<img class="author-photo" src="${escapeHtml(mediaSrc(authorPhoto))}" alt="${escapeHtml(authorName)}">` : ""}
   <div>
     <h1>${escapeHtml(authorName)}</h1>
     ${tagline ? `<p class="lead">${escapeHtml(tagline)}</p>` : ""}
     ${bio ? `<p>${escapeHtml(bio)}</p>` : ""}
+    <p style="margin-top:0.25rem;margin-bottom:0;"><a href="/about" style="display:inline-flex;align-items:center;min-height:44px;">About ${escapeHtml(authorName)} &amp; Series Guide &rarr;</a></p>
     ${
       leadBook && leadBook.cover_path
         ? ""
@@ -828,8 +925,13 @@ export function renderHomePage({ config, books = [], latestPosts = [], announcem
     <h2 style="font-size:clamp(1.75rem,3vw,2.45rem);margin-bottom:0.65rem;">${escapeHtml(leadBook.title)}</h2>
     ${leadBook.blurb ? `<p class="lead">${escapeHtml(leadBook.blurb)}</p>` : ""}
     <div class="hero-actions">
-      <a class="btn" href="/books/${escapeHtml(leadBook.book_id)}">Explore Book Details</a>
-      <a class="btn btn-outline" href="/blog">Read Field Notes</a>
+      <a class="btn" href="/books/${escapeHtml(leadBook.book_id)}#chapter-preview">Read Chapter 1 Excerpt</a>
+      <a class="btn btn-outline" href="/books">Browse Series (${books.length})</a>
+      ${
+        leadArtifacts.epub_path
+          ? `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(leadArtifacts.epub_path))}" download>Free EPUB Sample</a>`
+          : ""
+      }
     </div>
     <div><span class="safe-pill">Spoiler-Safe Canon &middot; Zero future book leaks</span></div>
   </div>
@@ -907,15 +1009,20 @@ export function renderBooksPage({ config, books = [], announcements = [] }) {
   <h2>${escapeHtml(group.title)}</h2>
   <div class="grid">
     ${group.items
-      .map(
-        (b) => `<article class="card">
+      .map((b) => {
+        const stats = [];
+        if (b.word_count > 0) stats.push(`${b.word_count.toLocaleString("en-US")} words`);
+        if (b.chapter_count > 0) stats.push(`${b.chapter_count} chapters`);
+        return `<article class="card">
       ${b.cover_path ? `<img class="cover-img" src="${escapeHtml(mediaSrc(b.cover_path))}" alt="${escapeHtml(b.title)} cover">` : ""}
-      <div class="muted">Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(b.status)}</span></div>
+      <div class="muted">Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
       <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
       ${b.subtitle ? `<p class="muted">${escapeHtml(b.subtitle)}</p>` : ""}
       ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
-    </article>`,
-      )
+      ${stats.length ? `<p class="muted">${escapeHtml(stats.join(" · "))}</p>` : ""}
+      <p style="margin-bottom:0;"><a href="/books/${escapeHtml(b.book_id)}">Read Details &amp; Excerpt &rarr;</a></p>
+    </article>`;
+      })
       .join("\n")}
   </div>
 </section>`;
@@ -952,8 +1059,9 @@ export function renderBooksPage({ config, books = [], announcements = [] }) {
   });
 }
 
-export function renderBookDetailPage({ config, book, announcements = [] }) {
+export function renderBookDetailPage({ config, book, seriesBooks = [], announcements = [] }) {
   const storeLinks = safeJsonParse(book.store_links, {});
+  const artifacts = safeJsonParse(book.artifacts, {});
   const linkEntries = Object.entries(storeLinks).filter(([, url]) => typeof url === "string" && url.trim());
   const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
   const authorName = config?.author?.name || config?.site_title || "Author";
@@ -964,31 +1072,83 @@ export function renderBookDetailPage({ config, book, announcements = [] }) {
   if (book.chapter_count > 0) statsParts.push(`${book.chapter_count} chapters`);
   if (book.scene_count > 0) statsParts.push(`${book.scene_count} scenes`);
 
+  const sampleParagraphs = Array.isArray(artifacts.sample_excerpt)
+    ? artifacts.sample_excerpt
+    : typeof artifacts.sample_excerpt === "string" && artifacts.sample_excerpt.trim()
+      ? artifacts.sample_excerpt.split(/\n{2,}/)
+      : [];
+
+  const actionButtons = [];
+  for (const [label, url] of linkEntries) {
+    const isExternal = /^https?:\/\//i.test(url) && !url.includes("demo.plotlint.com");
+    actionButtons.push(
+      `<a class="btn" href="${escapeHtml(url)}"${isExternal ? ' rel="noopener noreferrer"' : ""}>${escapeHtml(label)}</a>`,
+    );
+  }
+  if (sampleParagraphs.length && !linkEntries.some(([, u]) => String(u).includes("#chapter-preview"))) {
+    actionButtons.push(`<a class="btn" href="#chapter-preview">Read Chapter 1 Excerpt</a>`);
+  }
+  if (artifacts.epub_path) {
+    actionButtons.push(
+      `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(artifacts.epub_path))}" download>Download Sample (.epub)</a>`,
+    );
+  }
+  if (artifacts.txt_path) {
+    actionButtons.push(
+      `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(artifacts.txt_path))}" download>Download Sample (.txt)</a>`,
+    );
+  }
+
   const coverHtml = book.cover_path
     ? `<div><img class="cover-img" src="${escapeHtml(mediaSrc(book.cover_path))}" alt="${escapeHtml(book.title)} cover"></div>`
     : "";
 
   const infoHtml = `<div>
-  <div class="muted"><a href="/books"><span aria-hidden="true">&larr;</span> All Books</a> &middot; ${escapeHtml(book.series_title || book.series_slug)} #${escapeHtml(book.number)} <span class="badge">${escapeHtml(book.status)}</span></div>
+  <div class="muted"><a href="/books"><span aria-hidden="true">&larr;</span> All Books</a> &middot; ${escapeHtml(book.series_title || book.series_slug)} #${escapeHtml(book.number)} <span class="badge">${escapeHtml(formatBookStatus(book.status))}</span></div>
   <h1 style="margin-top:0.5rem;">${escapeHtml(book.title)}</h1>
   ${book.subtitle ? `<p class="lead">${escapeHtml(book.subtitle)}</p>` : ""}
   ${book.blurb ? `<p>${escapeHtml(book.blurb)}</p>` : ""}
   ${statsParts.length ? `<p class="muted">${escapeHtml(statsParts.join(" · "))}</p>` : ""}
   ${
-    linkEntries.length
-      ? `<div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-top:1rem;">${linkEntries
-          .map(
-            ([label, url]) =>
-              `<a class="btn" href="${escapeHtml(url)}" rel="noopener noreferrer">${escapeHtml(label)}</a>`,
-          )
-          .join("\n")}</div>`
+    actionButtons.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-top:1rem;">${actionButtons.join("\n")}</div>`
       : ""
   }
 </div>`;
 
+  const excerptSection = sampleParagraphs.length
+    ? `<section id="chapter-preview" class="card section prose" style="max-width:none;">
+  <div class="kicker">Free Preview &middot; Spoiler-Safe</div>
+  <h2>${escapeHtml(artifacts.sample_title || "Chapter 1 Excerpt")}</h2>
+  ${sampleParagraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n  ")}
+  <p style="margin-top:1.25rem;"><a class="btn btn-outline" href="#footer-subscribe-form">Follow ${escapeHtml(authorName)} for New Chapters &amp; Releases</a></p>
+</section>`
+    : "";
+
+  const readingOrderSection =
+    seriesBooks.length > 1
+      ? `<section class="section">
+  <h2>${escapeHtml(book.series_title || book.series_slug)} Reading Order</h2>
+  <div class="grid">
+    ${seriesBooks
+      .map((sb) => {
+        const current = sb.book_id === book.book_id;
+        return `<article class="card">
+      <div class="muted">Book ${escapeHtml(sb.number)} <span class="badge">${escapeHtml(formatBookStatus(sb.status))}</span></div>
+      <h3><a href="/books/${escapeHtml(sb.book_id)}"${current ? ' aria-current="page"' : ""}>${escapeHtml(sb.title)}</a></h3>
+      <p class="muted" style="margin-bottom:0;">${current ? "Currently viewing" : `<a href="/books/${escapeHtml(sb.book_id)}">View Book &rarr;</a>`}</p>
+    </article>`;
+      })
+      .join("\n")}
+  </div>
+</section>`
+      : "";
+
   const content = `<article class="card">
   ${book.cover_path ? `<div class="book-detail-grid">${coverHtml}${infoHtml}</div>` : infoHtml}
-</article>`;
+</article>
+${excerptSection}
+${readingOrderSection}`;
 
   const bookLd = {
     "@context": "https://schema.org",
@@ -1139,8 +1299,111 @@ export function renderBlogPost({ config, post, announcements = [] }) {
   });
 }
 
+export function renderAboutPage({ config, books = [], announcements = [] }) {
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const bio =
+    config?.author?.bio ||
+    `${authorName} writes fair-play coastal mysteries grounded in small-town history, harbor archives, and memorable amateur sleuths.`;
+  const tagline = config?.tagline || config?.author?.tagline || "";
+  const authorPhoto = config?.author?.photo || config?.author_photo || "";
+  const newsletterName = config?.newsletter_name || `${authorName} Dispatches`;
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+
+  const orderHtml = books.length
+    ? `<section class="section">
+  <h2>Series Reading Order</h2>
+  <div class="grid">
+    ${books
+      .map(
+        (b) => `<article class="card">
+      <div class="muted">${escapeHtml(b.series_title || b.series_slug)} &middot; Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
+      <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
+      ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
+    </article>`,
+      )
+      .join("\n")}
+  </div>
+</section>`
+    : "";
+
+  const rawAbout = config?.author?.about;
+  const aboutParagraphs = Array.isArray(rawAbout)
+    ? rawAbout.map((p) => String(p || "").trim()).filter(Boolean)
+    : typeof rawAbout === "string" && rawAbout.trim()
+      ? rawAbout.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+      : [
+          `Join ${newsletterName} for behind-the-scenes dispatches, sample chapters, and release alerts protected by automated spoiler safeguards.`,
+        ];
+
+  const content = `<section class="card">
+  <div class="${authorPhoto ? "book-detail-grid" : ""}">
+    ${authorPhoto ? `<div><img class="author-photo" style="width:160px;height:160px;" src="${escapeHtml(mediaSrc(authorPhoto))}" alt="${escapeHtml(authorName)}"></div>` : ""}
+    <div>
+      <div class="kicker">Author &amp; Series Guide</div>
+      <h1>About ${escapeHtml(authorName)}</h1>
+      ${tagline ? `<p class="lead">${escapeHtml(tagline)}</p>` : ""}
+      <div class="prose">
+        <p>${escapeHtml(bio)}</p>
+        ${aboutParagraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n        ")}
+      </div>
+      <div class="hero-actions">
+        <a class="btn" href="/books">Explore All Books</a>
+        <a class="btn btn-outline" href="/newsletter">Read ${escapeHtml(newsletterName)}</a>
+      </div>
+    </div>
+  </div>
+</section>
+${orderHtml}
+<section class="card section">
+  <h2>About This Publication Stack</h2>
+  <p>This author reading room runs on <strong>PlotLint Press</strong> &mdash; an open-source Cloudflare Workers publishing platform with D1 catalog sync, reader dispatches, multi-network social scheduling, and series-aware spoiler guards.</p>
+  <p style="margin-bottom:0;"><a href="https://plotlint.com">Learn more at PlotLint &rarr;</a></p>
+</section>`;
+
+  const personLd = {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    name: authorName,
+    url: absoluteUrl(baseUrl, "/about"),
+    description: bio,
+    ...(authorPhoto ? { image: absoluteUrl(baseUrl, mediaSrc(authorPhoto)) } : {}),
+  };
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl(baseUrl, "/") },
+      { "@type": "ListItem", position: 2, name: "About", item: absoluteUrl(baseUrl, "/about") },
+    ],
+  };
+
+  return renderLayout({
+    config,
+    title: `About ${authorName}`,
+    description: bio,
+    content,
+    announcements,
+    canonicalPath: "/about",
+    ogImage: authorPhoto || "",
+    jsonLd: [personLd, breadcrumbLd],
+  });
+}
+
 export function renderNewsletterArchive({ config, issues = [], announcements = [] }) {
   const name = config?.newsletter_name || "Newsletter Archive";
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const newsletterBlurb =
+    config?.newsletter_blurb ||
+    `Subscribe for reader dispatches, behind-the-scenes updates from ${authorName}, and advance notice before each new release.`;
+  const leadMagnetHtml = `<section class="card" style="margin-bottom:1.5rem;">
+  <div class="kicker">Free Reader Dispatches &middot; Spoiler-Safe</div>
+  <h2>Join ${escapeHtml(name)}</h2>
+  <p>${escapeHtml(newsletterBlurb)}</p>
+  <div class="hero-actions" style="margin-top:0.85rem;">
+    <a class="btn" href="#footer-subscribe-form">Subscribe Free Below</a>
+    <a class="btn btn-outline" href="/books">Browse Books &amp; Excerpts</a>
+  </div>
+</section>`;
   const body = issues.length
     ? issues
         .map(
@@ -1154,7 +1417,6 @@ export function renderNewsletterArchive({ config, issues = [], announcements = [
         .join("\n")
     : `<p class="muted">No newsletter issues have been sent yet.</p>`;
 
-  const authorName = config?.author?.name || config?.site_title || "Author";
   const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
   const newsletterTitle =
     `${name} — ${authorName}`.length >= 30 ? name : "Newsletter & Reader Dispatches";
@@ -1179,7 +1441,7 @@ export function renderNewsletterArchive({ config, issues = [], announcements = [
     config,
     title: newsletterTitle,
     description: pageDesc,
-    content: `<h1>${escapeHtml(name)}</h1>\n${body}`,
+    content: `<h1>${escapeHtml(name)}</h1>\n${leadMagnetHtml}\n${body}`,
     announcements,
     canonicalPath: "/newsletter",
     jsonLd: [collectionLd, breadcrumbLd],
@@ -1223,6 +1485,7 @@ export function renderSitemap({ siteUrl, books = [], posts = [] }) {
   const urls = [
     { loc: `${base}/`, lastmod: null },
     { loc: `${base}/books`, lastmod: null },
+    { loc: `${base}/about`, lastmod: null },
     { loc: `${base}/blog`, lastmod: null },
     { loc: `${base}/newsletter`, lastmod: null },
     ...books.map((b) => ({
@@ -1284,8 +1547,22 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       <h1>Admin Dashboard</h1>
       <p class="muted">${escapeHtml(siteTitle)} operations console${isDemo ? " (read-only demo)" : ""}</p>
     </div>
-    <button id="logout-btn" class="btn btn-outline" type="button" style="${authenticated ? "" : "display:none;"}">Log out</button>
+    <button id="logout-btn" class="btn btn-outline" type="button" style="${authenticated && !isDemo ? "" : "display:none;"}">Log out</button>
   </div>
+
+  ${
+    isDemo
+      ? `<div class="card" style="margin:1rem 0 0;border-left:4px solid var(--accent);">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
+      <div>
+        <strong>Interactive Read-Only Admin Tour</strong>
+        <p class="muted" style="margin:0.25rem 0 0;">All 9 tabs below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Run Scheduler Dry-Run</strong> or test the <strong>Spoiler Guard Sandbox</strong> against active embargoed book rules. Database writes and real sends remain disabled.</p>
+      </div>
+      <a class="btn btn-sm" href="https://plotlint.com/pricing">Launch Your Author Site &rarr;</a>
+    </div>
+  </div>`
+      : ""
+  }
 
   <section id="login-panel" class="card" style="max-width:440px;margin:1.5rem 0;${authenticated ? "display:none;" : ""}">
     <h2>Sign in</h2>
@@ -1316,6 +1593,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
 <script>
 (function () {
   var PLATFORM_LIMITS = ${platformLimitsJson};
+  var SITE_TITLE = ${JSON.stringify(siteTitle).replace(/<\//g, "<\\/")};
   var root = document.getElementById("dashboard-root");
   var loginPanel = document.getElementById("login-panel");
   var appPanel = document.getElementById("app-panel");
@@ -1324,6 +1602,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
   var dashView = document.getElementById("dash-view");
   var activeTab = "overview";
   var cachedPosts = [];
+  var cachedSpoilerRules = [];
 
   function esc(v) {
     return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -1400,6 +1679,11 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     try {
       if (tab === "overview") {
         var o = await api("/api/dashboard/overview");
+        cachedSpoilerRules = Array.isArray(o.spoilerRules) ? o.spoilerRules : [];
+        var ruleSummary = cachedSpoilerRules.length
+          ? "Active embargoed rule sets: " + cachedSpoilerRules.map(function (r) { return esc(r.title) + " (" + esc(r.terms_count) + " terms)"; }).join(", ")
+          : "No unpublished embargo rules currently active in D1 books_catalog.";
+        var leakDisabled = cachedSpoilerRules.length === 0 ? " disabled" : "";
         dashView.innerHTML = "<h2>Overview</h2><div class=\\"grid\\">" +
           "<div class=\\"card\\"><strong>Subscribers</strong><p>" + esc(o.subscribers.active) + " active / " + esc(o.subscribers.pending) + " pending</p></div>" +
           "<div class=\\"card\\"><strong>Newsletters</strong><p>" + esc(o.newsletters.queued) + " queued / " + esc(o.newsletters.sent) + " sent</p></div>" +
@@ -1409,6 +1693,18 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "<div style=\\"margin-top:1.25rem;\\">" +
           "<button id=\\"dry-run-btn\\" class=\\"btn\\" type=\\"button\\">Run Scheduler Dry-Run</button>" +
           "<div id=\\"dry-run-out\\" style=\\"margin-top:0.75rem;\\"></div>" +
+          "</div>" +
+          "<div class=\\"card\\" style=\\"margin-top:1.25rem;\\">" +
+          "<h3>Live Spoiler Guard Sandbox</h3>" +
+          "<p class=\\"muted\\">Test any draft promo against active unpublished &amp; embargoed book rules (D1 <code>books_catalog.spoiler_guard</code>) before it leaves the queue. " + ruleSummary + "</p>" +
+          "<label class=\\"muted\\" for=\\"spoiler-test-input\\">Draft social or newsletter text</label>" +
+          "<textarea id=\\"spoiler-test-input\\" rows=\\"3\\" style=\\"padding:0.55rem;margin:0.4rem 0 0.75rem;\\">New updates from " + esc(SITE_TITLE) + " are coming soon — join our reader dispatches for spoiler-free release alerts!</textarea>" +
+          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.5rem;\\">" +
+          "<button id=\\"spoiler-check-btn\\" class=\\"btn btn-sm\\" type=\\"button\\">Check Text Against Spoiler Guard</button>" +
+          "<button id=\\"spoiler-preset-clean\\" class=\\"btn btn-sm btn-outline\\" type=\\"button\\">Load Clean Promo</button>" +
+          "<button id=\\"spoiler-preset-leak\\" class=\\"btn btn-sm btn-outline\\" type=\\"button\\"" + leakDisabled + ">Load Embargo Leak Test</button>" +
+          "</div>" +
+          "<div id=\\"spoiler-check-out\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin-top:0.75rem;\\"></div>" +
           "</div>";
       } else if (tab === "posts") {
         var pRes = await api("/api/dashboard/posts");
@@ -1626,6 +1922,33 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
         var out = document.getElementById("dry-run-out");
         if (out) {
           out.innerHTML = "<pre style=\\"overflow:auto;padding:0.75rem;border:1px solid var(--rule);border-radius:4px;font-size:0.82rem;\\">" + esc(JSON.stringify(dr, null, 2)) + "</pre>";
+        }
+        return;
+      }
+      if (e.target && (e.target.id === "spoiler-preset-clean" || e.target.id === "spoiler-preset-leak" || e.target.id === "spoiler-check-btn")) {
+        var spIn = document.getElementById("spoiler-test-input");
+        var spOut = document.getElementById("spoiler-check-out");
+        if (e.target.id === "spoiler-preset-clean" && spIn) {
+          spIn.value = "New chapters and notes from " + SITE_TITLE + " are waiting in the reading room — subscribe for spoiler-free updates!";
+        } else if (e.target.id === "spoiler-preset-leak" && spIn) {
+          var firstRule = cachedSpoilerRules[0];
+          if (firstRule && firstRule.sample_term) {
+            spIn.value = "Exciting teaser for " + (firstRule.title || firstRule.book_id) + ": wait until you see what " + firstRule.sample_term + " does next!";
+          } else {
+            spIn.value = "Drafting book teaser text — no active embargo terms configured in catalog.";
+          }
+        }
+        if (spIn && spOut) {
+          var sr = await api("/api/dashboard/spoiler-check", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ text: spIn.value })
+          });
+          if (sr.blocked) {
+            spOut.innerHTML = "<div class=\\"card\\" role=\\"alert\\" style=\\"border-color:var(--danger);\\"><strong style=\\"color:var(--danger);\\">BLOCKED BY SPOILER GUARD</strong><p style=\\"margin:0.35rem 0 0;\\">Matched embargoed terms: " + esc((sr.hits || []).map(function (h) { return h.term + " (" + h.book_id + ")"; }).join(", ")) + "</p></div>";
+          } else {
+            spOut.innerHTML = "<div class=\\"card\\" style=\\"border-color:var(--sage);\\"><span class=\\"safe-pill\\" style=\\"margin-top:0;\\">PASS &mdash; Spoiler-Safe</span><p class=\\"muted\\" style=\\"margin:0.35rem 0 0;\\">Checked against " + esc((sr.rules || []).length) + " active embargoed book rule set(s).</p></div>";
+          }
         }
         return;
       }

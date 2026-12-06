@@ -66,6 +66,14 @@ function parseCookies(cookieHeader) {
   return out;
 }
 
+function maskEmail(email) {
+  const s = String(email || "");
+  const at = s.indexOf("@");
+  if (at <= 1) return s ? `•@${s.slice(at + 1)}` : "";
+  const local = s.slice(0, at);
+  return `${local[0]}•••${local.slice(-1)}@${s.slice(at + 1)}`;
+}
+
 function maskHint(val) {
   const s = String(val || "");
   if (!s) return "";
@@ -180,7 +188,8 @@ export async function handleDashboardRequest(request, env, ctx) {
   const nowIso = new Date().toISOString();
 
   if (method === "GET" && path === "/dashboard") {
-    const auth = await authenticate(request, env);
+    const demoMode = isDemoMode(env);
+    const auth = demoMode ? { ok: true, via: "demo" } : await authenticate(request, env);
     const config = await loadConfig(env, request.url);
     return new Response(
       renderDashboardHtml({
@@ -249,16 +258,13 @@ export async function handleDashboardRequest(request, env, ctx) {
     return null;
   }
 
-  const auth = await authenticate(request, env);
-  if (!auth.ok) {
-    return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
-  }
-
+  const demoMode = isDemoMode(env);
   if (
-    isDemoMode(env) &&
+    demoMode &&
     method !== "GET" &&
     method !== "HEAD" &&
-    path !== "/api/dashboard/scheduler/dry-run"
+    path !== "/api/dashboard/scheduler/dry-run" &&
+    path !== "/api/dashboard/spoiler-check"
   ) {
     return jsonResponse(
       {
@@ -270,6 +276,11 @@ export async function handleDashboardRequest(request, env, ctx) {
     );
   }
 
+  const auth = await authenticate(request, env);
+  if (!auth.ok && !demoMode) {
+    return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
+  }
+
   if (method === "GET" && path === "/api/dashboard/overview") {
     const subRows = (await env.DB.prepare("SELECT status, COUNT(*) AS cnt FROM subscribers GROUP BY status").all())?.results || [];
     const nlRows = (await env.DB.prepare("SELECT status, COUNT(*) AS cnt FROM newsletters GROUP BY status").all())?.results || [];
@@ -277,6 +288,7 @@ export async function handleDashboardRequest(request, env, ctx) {
     const repRow = await env.DB.prepare(
       "SELECT COUNT(*) AS cnt FROM social_replies WHERE status IN ('new', 'held')",
     ).first();
+    const spoilerRules = await loadActiveSpoilerRules(env);
 
     const toMap = (rows) => {
       const m = {};
@@ -305,6 +317,13 @@ export async function handleDashboardRequest(request, env, ctx) {
       replies: {
         open: Number(repRow?.cnt || 0),
       },
+      spoilerRules: spoilerRules.map((r) => ({
+        book_id: r.book_id,
+        title: r.title,
+        status: r.status,
+        terms_count: r.terms.length,
+        sample_term: r.antagonist_name || r.terms[0] || "",
+      })),
     });
   }
 
@@ -708,7 +727,10 @@ export async function handleDashboardRequest(request, env, ctx) {
     const res = await env.DB.prepare(
       "SELECT id, email, status, confirmed_at, created_at FROM subscribers ORDER BY created_at DESC LIMIT 200",
     ).all();
-    return jsonResponse({ items: res?.results || [] });
+    const items = (res?.results || []).map((row) =>
+      demoMode ? { ...row, email: maskEmail(row.email) } : row,
+    );
+    return jsonResponse({ items });
   }
 
   if (method === "GET" && path === "/api/dashboard/replies") {
@@ -911,6 +933,24 @@ export async function handleDashboardRequest(request, env, ctx) {
       dueNewsletters,
       dueSocialPosts,
       spoilerHits,
+    });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/spoiler-check") {
+    const body = await parseJsonBody(request);
+    const text = String(body?.text || "");
+    const spoilerRules = await loadActiveSpoilerRules(env);
+    const hits = text.trim() ? await checkDispatchSpoilers(text, env, spoilerRules) : [];
+    return jsonResponse({
+      ok: true,
+      blocked: hits.length > 0,
+      hits,
+      rules: spoilerRules.map((r) => ({
+        book_id: r.book_id,
+        title: r.title,
+        status: r.status,
+        terms_count: r.terms.length,
+      })),
     });
   }
 

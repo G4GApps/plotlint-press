@@ -2,6 +2,7 @@ import {
   renderHomePage,
   renderBooksPage,
   renderBookDetailPage,
+  renderAboutPage,
   renderBlogIndex,
   renderBlogPost,
   renderNewsletterArchive,
@@ -83,13 +84,19 @@ export async function loadConfig(env, requestUrl) {
 
   const origin = requestUrl ? new URL(requestUrl).origin : "https://example.invalid";
   const authorName = cfg?.author?.name || env?.FROM_NAME || "Author";
-  const theme = String(cfg?.theme || env?.SITE_THEME || "editorial-paper").trim() || "editorial-paper";
+  const ALLOWED_THEMES = new Set(["editorial-paper", "coastal-slate", "midnight-ink"]);
+  const rawQueryTheme = isDemoMode(env) && requestUrl ? new URL(requestUrl).searchParams.get("theme") || "" : "";
+  const queryTheme = ALLOWED_THEMES.has(rawQueryTheme) ? rawQueryTheme : "";
+  const configuredTheme = String(cfg?.theme || env?.SITE_THEME || "editorial-paper").trim() || "editorial-paper";
+  const theme = queryTheme || configuredTheme;
   const themeDefaultAccent =
     theme === "coastal-slate"
       ? "#2b5b7a"
       : theme === "midnight-ink"
         ? "#d49b54"
         : "#8b3a2b";
+  const resolvedAccent =
+    queryTheme && queryTheme !== configuredTheme ? themeDefaultAccent : cfg.accent_color || themeDefaultAccent;
   const authorPhoto = cfg?.author?.photo || cfg?.author_photo || env?.AUTHOR_PHOTO || "";
 
   return {
@@ -98,8 +105,10 @@ export async function loadConfig(env, requestUrl) {
     site_title: cfg.site_title || authorName,
     newsletter_name: cfg.newsletter_name || `${authorName} Dispatches`,
     tagline: cfg.tagline || cfg?.author?.tagline || "",
+    subscribe_blurb: cfg.subscribe_blurb || "",
+    newsletter_blurb: cfg.newsletter_blurb || "",
     theme,
-    accent_color: cfg.accent_color || themeDefaultAccent,
+    accent_color: resolvedAccent,
     og_image: cfg.og_image || env?.OG_IMAGE || "",
     author_photo: authorPhoto,
     demo_mode: isDemoMode(env),
@@ -110,6 +119,7 @@ export async function loadConfig(env, requestUrl) {
       slug: cfg?.author?.slug || "author",
       tagline: cfg?.author?.tagline || cfg.tagline || "",
       bio: cfg?.author?.bio || "",
+      about: cfg?.author?.about || "",
       photo: authorPhoto,
       website: cfg?.author?.website || cfg.site_url || env?.SITE_URL || origin,
     },
@@ -169,6 +179,7 @@ function isHeadReadPath(path) {
     clean === "/" ||
     clean === "/books" ||
     clean.startsWith("/books/") ||
+    clean === "/about" ||
     clean === "/blog" ||
     clean.startsWith("/blog/") ||
     clean === "/newsletter" ||
@@ -325,7 +336,28 @@ async function _handlePublicInner(request, env, ctx, method, url, path) {
         404,
       );
     }
-    return htmlResponse(renderBookDetailPage({ config, book, announcements }));
+    const seriesBooksRes = await env.DB.prepare(
+      "SELECT book_id, series_slug, series_title, number, title, status, cover_path FROM books_catalog WHERE series_slug = ? ORDER BY number ASC",
+    )
+      .bind(book.series_slug)
+      .all();
+    return htmlResponse(
+      renderBookDetailPage({
+        config,
+        book,
+        seriesBooks: seriesBooksRes?.results || [],
+        announcements,
+      }),
+    );
+  }
+
+  if (method === "GET" && path === "/about") {
+    const booksRes = await env.DB.prepare(
+      "SELECT * FROM books_catalog ORDER BY series_slug ASC, number ASC",
+    ).all();
+    return htmlResponse(
+      renderAboutPage({ config, books: booksRes?.results || [], announcements }),
+    );
   }
 
   if (method === "GET" && path === "/blog") {
