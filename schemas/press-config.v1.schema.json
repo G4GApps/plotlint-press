@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plotlint.com/schemas/press-config.v1.schema.json",
+  "title": "PlotLint Press Configuration v1",
+  "type": "object",
+  "required": ["schema_version", "site_url", "author"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": 1},
+    "site_url": {"type": "string"},
+    "site_title": {"type": "string"},
+    "newsletter_name": {"type": "string"},
+    "tagline": {"type": "string"},
+    "accent_color": {"type": "string"},
+    "theme": {
+      "type": "string",
+      "enum": ["editorial-paper", "coastal-slate", "midnight-ink"]
+    },
+    "author_photo": {"type": ["string", "null"]},
+    "author": {
+      "type": "object",
+      "required": ["name", "slug"],
+      "properties": {
+        "name": {"type": "string"},
+        "slug": {"type": "string"},
+        "tagline": {"type": "string"},
+        "bio": {"type": "string"},
+        "website": {"type": "string"}
+      }
+    },
+    "email": {
+      "type": "object",
+      "properties": {
+        "provider": {"type": "string", "enum": ["ses", "resend"]},
+        "from_name": {"type": "string"},
+        "from_email": {"type": "string"},
+        "reply_to": {"type": "string"}
+      }
+    },
+    "platforms": {
+      "type": "object",
+      "properties": {
+        "limits": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 1}
+        }
+      }
+    }
+  }
+}

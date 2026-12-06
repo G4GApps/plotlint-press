@@ -1,0 +1,1121 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import worker from "../src/worker.js";
+import { D1Memory } from "../src/lib/d1-memory.mjs";
+import { decryptValue } from "../src/lib/crypto.mjs";
+
+function makeEnv(db, overrides = {}) {
+  return {
+    DB: db,
+    SITE_URL: "https://claravance.example",
+    FROM_NAME: "Clara Vance",
+    FROM_EMAIL: "clara@claravance.example",
+    REPLY_TO: "clara@claravance.example",
+    ADMIN_PASSWORD: "super-secret-password",
+    SESSION_SECRET: "session-signing-secret",
+    SETTINGS_KEY: "settings-encryption-secret",
+    PRESS_CONFIG: JSON.stringify({
+      schema_version: 1,
+      site_url: "https://claravance.example",
+      site_title: "Clara Vance",
+      newsletter_name: "Almanac Dispatches",
+      tagline: "Clockwork mysteries and maritime fiction",
+      author: {
+        name: "Clara Vance",
+        slug: "clara-vance",
+        bio: "Author of the Harbor Chronicles.",
+      },
+    }),
+    ...overrides,
+  };
+}
+
+async function seedCatalogAndContent(db) {
+  const now = "2026-06-01T12:00:00.000Z";
+  const past = "2026-05-01T12:00:00.000Z";
+  const future = "2099-01-01T12:00:00.000Z";
+
+  await db
+    .prepare(
+      `INSERT INTO books_catalog
+       (book_id, series_slug, series_title, number, title, subtitle, status, blurb, cover_path, word_count, scene_count, chapter_count, store_links, spoiler_guard, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      "clockwork-almanac",
+      "harbor-chronicles",
+      "Harbor Chronicles",
+      1,
+      "The Clockwork Almanac",
+      "A Maritime Mystery",
+      "published",
+      "An archivist uncovers a brass ledger in the tidal vault.",
+      "covers/clockwork.png",
+      78000,
+      42,
+      24,
+      JSON.stringify({ Bookshop: "https://bookshop.example/clockwork" }),
+      JSON.stringify({}),
+      now,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO books_catalog
+       (book_id, series_slug, series_title, number, title, subtitle, status, blurb, store_links, spoiler_guard, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      "obsidian-ledger",
+      "harbor-chronicles",
+      "Harbor Chronicles",
+      2,
+      "The Obsidian Ledger",
+      "Forthcoming",
+      "drafting",
+      "Book two in the Harbor Chronicles.",
+      JSON.stringify({}),
+      JSON.stringify({ antagonist_name: "Valen Thorn", forbidden_terms: ["Sunken Bell"] }),
+      now,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO posts (id, title, dek, category, body_html, featured, publish_at, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      "tidal-vaults",
+      "Inside the Tidal Vaults",
+      "Research notes for Book One",
+      "Craft",
+      "<p>Brine and brass gears.</p>",
+      1,
+      past,
+      "published",
+      past,
+      past,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO posts (id, title, dek, category, body_html, featured, publish_at, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      "secret-future-post",
+      "Secret Future Post",
+      "Embargoed until 2099",
+      "News",
+      "<p>Do not show yet.</p>",
+      0,
+      future,
+      "published",
+      now,
+      now,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO newsletters (id, subject, preheader, body_html, send_at, status, sent_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      "issue-01",
+      "Harbor Dispatch #1",
+      "Spring reading notes",
+      "<p>Welcome to the archive.</p>",
+      past,
+      "sent",
+      past,
+      past,
+      past,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO announcements (id, eyebrow, title, body, cta_label, cta_url, starts_at, ends_at, is_active, priority, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      "ann-1",
+      "New Release",
+      "The Clockwork Almanac is out now",
+      "Order your copy today.",
+      "Read more",
+      "/books/clockwork-almanac",
+      past,
+      future,
+      1,
+      1,
+      past,
+      past,
+    )
+    .run();
+
+  await db
+    .prepare(
+      `INSERT INTO links (id, target_url, book_id, label, clicks, created_at)
+       VALUES (?, ?, ?, ?, 0, ?)`,
+    )
+    .bind("buy-1", "https://bookshop.example/clockwork", "clockwork-almanac", "Bookshop", now)
+    .run();
+}
+
+test("public routes render pages, date-gate blog posts, and serve XML feeds", async () => {
+  const db = new D1Memory();
+  try {
+    await seedCatalogAndContent(db);
+    const env = makeEnv(db, {
+      PUBLIC_MEDIA: {
+        async get(key) {
+          if (key === "covers/clockwork.png") {
+            return {
+              body: new Uint8Array([137, 80, 78, 71]),
+              httpMetadata: { contentType: "image/png" },
+            };
+          }
+          return null;
+        },
+      },
+    });
+
+    const homeRes = await worker.fetch(new Request("https://claravance.example/"), env, {});
+    assert.equal(homeRes.status, 200);
+    const homeHtml = await homeRes.text();
+    assert.match(homeHtml, /The Clockwork Almanac/);
+    assert.match(homeHtml, /Inside the Tidal Vaults/);
+    assert.match(homeHtml, /The Clockwork Almanac is out now/);
+    assert.doesNotMatch(homeHtml, /Secret Future Post/);
+
+    const booksRes = await worker.fetch(new Request("https://claravance.example/books"), env, {});
+    assert.equal(booksRes.status, 200);
+    const booksHtml = await booksRes.text();
+    assert.match(booksHtml, /Harbor Chronicles/);
+    assert.match(booksHtml, /The Obsidian Ledger/);
+
+    const bookDetailRes = await worker.fetch(
+      new Request("https://claravance.example/books/clockwork-almanac"),
+      env,
+      {},
+    );
+    assert.equal(bookDetailRes.status, 200);
+    const detailHtml = await bookDetailRes.text();
+    assert.match(detailHtml, /https:\/\/bookshop\.example\/clockwork/);
+
+    const missingBookRes = await worker.fetch(
+      new Request("https://claravance.example/books/nonexistent"),
+      env,
+      {},
+    );
+    assert.equal(missingBookRes.status, 404);
+
+    const blogRes = await worker.fetch(new Request("https://claravance.example/blog"), env, {});
+    assert.equal(blogRes.status, 200);
+    const blogHtml = await blogRes.text();
+    assert.match(blogHtml, /Inside the Tidal Vaults/);
+    assert.doesNotMatch(blogHtml, /Secret Future Post/);
+
+    const futurePostRes = await worker.fetch(
+      new Request("https://claravance.example/blog/secret-future-post"),
+      env,
+      {},
+    );
+    assert.equal(futurePostRes.status, 404);
+
+    const nlRes = await worker.fetch(new Request("https://claravance.example/newsletter"), env, {});
+    assert.equal(nlRes.status, 200);
+    assert.match(await nlRes.text(), /Harbor Dispatch #1/);
+
+    const rssRes = await worker.fetch(new Request("https://claravance.example/feed.xml"), env, {});
+    assert.equal(rssRes.status, 200);
+    assert.match(rssRes.headers.get("content-type"), /rss\+xml/);
+    const rssXml = await rssRes.text();
+    assert.match(rssXml, /<rss version="2.0">/);
+    assert.match(rssXml, /Inside the Tidal Vaults/);
+    assert.doesNotMatch(rssXml, /Secret Future Post/);
+
+    const mapRes = await worker.fetch(new Request("https://claravance.example/sitemap.xml"), env, {});
+    assert.equal(mapRes.status, 200);
+    const mapXml = await mapRes.text();
+    assert.match(mapXml, /https:\/\/claravance\.example\/books\/clockwork-almanac/);
+    assert.match(mapXml, /https:\/\/claravance\.example\/blog\/tidal-vaults/);
+    assert.doesNotMatch(mapXml, /secret-future-post/);
+
+    const mediaRes = await worker.fetch(
+      new Request("https://claravance.example/media/covers/clockwork.png"),
+      env,
+      {},
+    );
+    assert.equal(mediaRes.status, 200);
+    assert.equal(mediaRes.headers.get("content-type"), "image/png");
+
+    const annRes = await worker.fetch(
+      new Request("https://claravance.example/api/announcements"),
+      env,
+      {},
+    );
+    assert.equal(annRes.status, 200);
+    const annJson = await annRes.json();
+    assert.equal(annJson.announcements.length, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test("subscribe, confirm, unsubscribe, preferences, click redirect, and open pixel work", async () => {
+  const db = new D1Memory();
+  try {
+    await seedCatalogAndContent(db);
+    const env = makeEnv(db);
+
+    // Honeypot trap silently drops without inserting
+    const botRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "bot@spam.example", company: "SpamCorp" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(botRes.status, 200);
+    const botRow = await db
+      .prepare("SELECT * FROM subscribers WHERE email = ?")
+      .bind("bot@spam.example")
+      .first();
+    assert.equal(botRow, null);
+
+    // Valid signup
+    const subRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "Reader@Example.com" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(subRes.status, 200);
+    const subJson = await subRes.json();
+    assert.equal(subJson.ok, true);
+    assert.equal(subJson.status, "pending");
+
+    const subRow = await db
+      .prepare("SELECT * FROM subscribers WHERE email = ?")
+      .bind("reader@example.com")
+      .first();
+    assert.ok(subRow.confirm_token);
+    assert.ok(subRow.unsub_token);
+
+    // Confirm
+    const confRes = await worker.fetch(
+      new Request(`https://claravance.example/confirm?token=${subRow.confirm_token}`),
+      env,
+      {},
+    );
+    assert.equal(confRes.status, 200);
+    const confirmedRow = await db
+      .prepare("SELECT * FROM subscribers WHERE email = ?")
+      .bind("reader@example.com")
+      .first();
+    assert.equal(confirmedRow.status, "active");
+
+    // Preferences update
+    const prefRes = await worker.fetch(
+      new Request(`https://claravance.example/preferences?token=${subRow.unsub_token}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "status=unsubscribed",
+      }),
+      env,
+      {},
+    );
+    assert.equal(prefRes.status, 200);
+    const afterPref = await db
+      .prepare("SELECT status FROM subscribers WHERE id = ?")
+      .bind(subRow.id)
+      .first();
+    assert.equal(afterPref.status, "unsubscribed");
+
+    // Re-activate via preferences and unsubscribe via /unsubscribe
+    await db.prepare("UPDATE subscribers SET status = 'active' WHERE id = ?").bind(subRow.id).run();
+    const unsubRes = await worker.fetch(
+      new Request(`https://claravance.example/unsubscribe?token=${subRow.unsub_token}`),
+      env,
+      {},
+    );
+    assert.equal(unsubRes.status, 200);
+    const unsubRow = await db
+      .prepare("SELECT status FROM subscribers WHERE id = ?")
+      .bind(subRow.id)
+      .first();
+    assert.equal(unsubRow.status, "unsubscribed");
+
+    // Click redirect
+    const clickRes = await worker.fetch(
+      new Request("https://claravance.example/c/buy-1"),
+      env,
+      {},
+    );
+    assert.equal(clickRes.status, 302);
+    assert.equal(clickRes.headers.get("location"), "https://bookshop.example/clockwork");
+    const linkRow = await db.prepare("SELECT clicks FROM links WHERE id = 'buy-1'").first();
+    assert.equal(linkRow.clicks, 1);
+
+    // Open pixel
+    const openRes = await worker.fetch(
+      new Request(`https://claravance.example/o/issue-01?s=${subRow.id}`),
+      env,
+      {},
+    );
+    assert.equal(openRes.status, 200);
+    assert.equal(openRes.headers.get("content-type"), "image/gif");
+    const openBytes = new Uint8Array(await openRes.arrayBuffer());
+    assert.equal(openBytes[0], 71); // 'G'
+    assert.equal(openBytes[1], 73); // 'I'
+    assert.equal(openBytes[2], 70); // 'F'
+
+    const openEvent = await db
+      .prepare("SELECT * FROM events WHERE type = 'open' AND newsletter_id = 'issue-01'")
+      .first();
+    assert.equal(openEvent.subscriber_id, subRow.id);
+  } finally {
+    db.close();
+  }
+});
+
+test("dashboard auth, encrypted settings, social queue edits, replies, and logout", async () => {
+  const db = new D1Memory();
+  try {
+    await seedCatalogAndContent(db);
+    await db
+      .prepare(
+        `INSERT INTO social_posts (id, platform, body, post_at, status, created_at, updated_at)
+         VALUES ('soc-1', 'bluesky', 'Draft post', '2026-06-02T12:00:00.000Z', 'queued', '2026-06-01T12:00:00.000Z', '2026-06-01T12:00:00.000Z')`,
+      )
+      .run();
+
+    const env = makeEnv(db);
+
+    // Unauthenticated API request fails with 401
+    const unauthRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/overview"),
+      env,
+      {},
+    );
+    assert.equal(unauthRes.status, 401);
+
+    // Login
+    const loginRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: "super-secret-password" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(loginRes.status, 200);
+    const setCookie = loginRes.headers.get("set-cookie");
+    assert.ok(setCookie);
+    assert.match(setCookie, /pp_session=/);
+    assert.match(setCookie, /HttpOnly/);
+    const cookieHeader = setCookie.split(";")[0];
+
+    // Dashboard HTML renders authenticated state
+    const dashRes = await worker.fetch(
+      new Request("https://claravance.example/dashboard", {
+        headers: { cookie: cookieHeader },
+      }),
+      env,
+      {},
+    );
+    assert.equal(dashRes.status, 200);
+    assert.match(await dashRes.text(), /data-authenticated="true"/);
+
+    // Save encrypted settings
+    const saveRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookieHeader,
+        },
+        body: JSON.stringify({
+          values: {
+            resend_api_key: "re_live_secret_9876",
+            bluesky_handle: "clara.bsky.social",
+          },
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(saveRes.status, 200);
+
+    const rawRow = await db
+      .prepare("SELECT value, hint FROM settings WHERE key = 'resend_api_key'")
+      .first();
+    assert.notEqual(rawRow.value, "re_live_secret_9876");
+    assert.equal(rawRow.hint, "••••9876");
+    const decrypted = await decryptValue(env.SETTINGS_KEY, rawRow.value);
+    assert.equal(decrypted, "re_live_secret_9876");
+
+    // GET settings returns hint, never raw secret
+    const getSettingsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings", {
+        headers: { cookie: cookieHeader },
+      }),
+      env,
+      {},
+    );
+    const settingsJson = await getSettingsRes.json();
+    const resendItem = settingsJson.keys.find((k) => k.key === "resend_api_key");
+    assert.equal(resendItem.hint, "••••9876");
+    assert.equal(resendItem.configured, true);
+
+    // Update social post
+    const socUpdateRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social/soc-1", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookieHeader,
+        },
+        body: JSON.stringify({ status: "dismissed", body: "Updated body" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(socUpdateRes.status, 200);
+    const socRow = await db.prepare("SELECT status, body FROM social_posts WHERE id = 'soc-1'").first();
+    assert.equal(socRow.status, "dismissed");
+    assert.equal(socRow.body, "Updated body");
+
+    // Logout invalidates session
+    const logoutRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/logout", {
+        method: "POST",
+        headers: { cookie: cookieHeader },
+      }),
+      env,
+      {},
+    );
+    assert.equal(logoutRes.status, 200);
+
+    const afterLogoutRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/overview", {
+        headers: { cookie: cookieHeader },
+      }),
+      env,
+      {},
+    );
+    assert.equal(afterLogoutRes.status, 401);
+  } finally {
+    db.close();
+  }
+});
+
+test("themes, SEO meta/JSON-LD, 2:3 covers, author photo, nav without /dashboard, and zero node:* imports", async () => {
+  for (const rel of ["src/worker.js", ...fs.readdirSync("src/worker").map((f) => path.join("src/worker", f))]) {
+    const src = fs.readFileSync(path.resolve(rel), "utf8");
+    assert.equal(/\bfrom\s+["']node:/.test(src), false, `${rel} must not import node:*`);
+    assert.equal(/\bimport\s+["']node:/.test(src), false, `${rel} must not import node:*`);
+  }
+
+  const db = new D1Memory();
+  try {
+    await seedCatalogAndContent(db);
+
+    // Default fallback uses "Author" (not Clara Vance) when PRESS_CONFIG & FROM_NAME omitted
+    const fallbackEnv = { DB: db, SITE_URL: "https://author.example" };
+    const fbRes = await worker.fetch(new Request("https://author.example/"), fallbackEnv, {});
+    const fbHtml = await fbRes.text();
+    assert.match(fbHtml, /<h1>Author<\/h1>/);
+    assert.match(fbHtml, /data-theme="editorial-paper"/);
+    assert.doesNotMatch(fbHtml, /href="\/dashboard"/);
+
+    for (const theme of ["editorial-paper", "coastal-slate", "midnight-ink"]) {
+      const env = makeEnv(db, {
+        PRESS_CONFIG: JSON.stringify({
+          schema_version: 1,
+          site_url: "https://claravance.example",
+          site_title: "Clara Vance",
+          theme,
+          author_photo: "author/portrait.jpg",
+          author: {
+            name: "Clara Vance",
+            slug: "clara-vance",
+            bio: "Author of the Harbor Chronicles.",
+          },
+        }),
+      });
+
+      const homeRes = await worker.fetch(new Request("https://claravance.example/"), env, {});
+      assert.equal(homeRes.status, 200);
+      const homeHtml = await homeRes.text();
+      assert.match(homeHtml, new RegExp(`data-theme="${theme}"`));
+      assert.match(homeHtml, /class="author-photo"[^>]*src="\/media\/author\/portrait\.jpg"/);
+      assert.match(homeHtml, /aspect-ratio:\s*2\s*\/\s*3/);
+      assert.doesNotMatch(homeHtml, /<nav class="nav-links"[\s\S]*\/dashboard/);
+      assert.match(homeHtml, /<link rel="canonical" href="https:\/\/claravance\.example\/">/);
+      assert.match(homeHtml, /<meta property="og:type" content="website">/);
+      assert.match(homeHtml, /<meta property="og:title" content="Clara Vance">/);
+      assert.match(homeHtml, /<meta name="twitter:card" content="summary_large_image">/);
+      assert.match(homeHtml, /"@type":"Person"/);
+
+      const bookRes = await worker.fetch(
+        new Request("https://claravance.example/books/clockwork-almanac"),
+        env,
+        {},
+      );
+      assert.equal(bookRes.status, 200);
+      const bookHtml = await bookRes.text();
+      assert.match(
+        bookHtml,
+        /<link rel="canonical" href="https:\/\/claravance\.example\/books\/clockwork-almanac">/,
+      );
+      assert.match(bookHtml, /<meta property="og:type" content="book">/);
+      assert.match(
+        bookHtml,
+        /<meta property="og:image" content="https:\/\/claravance\.example\/media\/covers\/clockwork\.png">/,
+      );
+      assert.match(bookHtml, /"@type":"Book"/);
+      assert.match(bookHtml, /"name":"The Clockwork Almanac"/);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test("SES SNS webhook handles SubscriptionConfirmation, Bounce, and Complaint", async () => {
+  const db = new D1Memory();
+  const originalFetch = globalThis.fetch;
+  let confirmedUrl = "";
+
+  try {
+    await seedCatalogAndContent(db);
+    const now = "2026-06-01T12:00:00.000Z";
+    await db
+      .prepare(
+        `INSERT INTO subscribers (email, status, unsub_token, created_at)
+         VALUES ('bounced@example.com', 'active', 'u1', ?), ('complained@example.com', 'active', 'u2', ?)`,
+      )
+      .bind(now, now)
+      .run();
+
+    const sub1 = await db.prepare("SELECT id FROM subscribers WHERE email = 'bounced@example.com'").first();
+    await db
+      .prepare(
+        `INSERT INTO sends (newsletter_id, subscriber_id, email, ses_message_id, status)
+         VALUES ('issue-01', ?, 'bounced@example.com', 'ses-id-1', 'sent')`,
+      )
+      .bind(sub1.id)
+      .run();
+
+    globalThis.fetch = async (url) => {
+      confirmedUrl = String(url);
+      return new Response("OK", { status: 200 });
+    };
+
+    const env = makeEnv(db);
+
+    // 1. SubscriptionConfirmation
+    const subConfRes = await worker.fetch(
+      new Request("https://claravance.example/api/webhooks/ses", {
+        method: "POST",
+        headers: { "content-type": "text/plain; charset=UTF-8" },
+        body: JSON.stringify({
+          Type: "SubscriptionConfirmation",
+          SubscribeURL: "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=abc",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(subConfRes.status, 200);
+    assert.equal(
+      confirmedUrl,
+      "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=abc",
+    );
+
+    // 2. Bounce Notification
+    const bounceRes = await worker.fetch(
+      new Request("https://claravance.example/api/webhooks/ses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          Type: "Notification",
+          Message: JSON.stringify({
+            notificationType: "Bounce",
+            mail: { messageId: "ses-id-1" },
+            bounce: {
+              bounceType: "Permanent",
+              bouncedRecipients: [{ emailAddress: "Bounced@Example.com" }],
+            },
+          }),
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(bounceRes.status, 200);
+    const bouncedSub = await db
+      .prepare("SELECT status FROM subscribers WHERE email = 'bounced@example.com'")
+      .first();
+    assert.equal(bouncedSub.status, "bounced");
+    const bouncedSend = await db
+      .prepare("SELECT status FROM sends WHERE ses_message_id = 'ses-id-1'")
+      .first();
+    assert.equal(bouncedSend.status, "bounced");
+    const bounceEvt = await db
+      .prepare("SELECT type, email, ses_message_id FROM events WHERE type = 'bounce'")
+      .first();
+    assert.equal(bounceEvt.email, "bounced@example.com");
+    assert.equal(bounceEvt.ses_message_id, "ses-id-1");
+
+    // 3. Complaint Notification
+    const compRes = await worker.fetch(
+      new Request("https://claravance.example/api/webhooks/ses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          Type: "Notification",
+          Message: JSON.stringify({
+            notificationType: "Complaint",
+            mail: { messageId: "ses-id-2" },
+            complaint: {
+              complainedRecipients: [{ emailAddress: "complained@example.com" }],
+            },
+          }),
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(compRes.status, 200);
+    const compSub = await db
+      .prepare("SELECT status FROM subscribers WHERE email = 'complained@example.com'")
+      .first();
+    assert.equal(compSub.status, "complained");
+    const compEvt = await db
+      .prepare("SELECT type, email FROM events WHERE type = 'complaint'")
+      .first();
+    assert.equal(compEvt.email, "complained@example.com");
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test("Turnstile verification enforces token when TURNSTILE_SECRET_KEY is configured", async () => {
+  const db = new D1Memory();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    await seedCatalogAndContent(db);
+    const env = makeEnv(db, {
+      TURNSTILE_SECRET_KEY: "turnstile-secret-123",
+      TURNSTILE_SITE_KEY: "turnstile-site-abc",
+    });
+
+    // Missing token -> 400
+    const missingRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "reader1@example.com" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(missingRes.status, 400);
+
+    // Failed verification -> 400
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url), "https://challenges.cloudflare.com/turnstile/v0/siteverify");
+      return new Response(JSON.stringify({ success: false }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const failRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "reader1@example.com", turnstile_token: "bad-tok" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(failRes.status, 400);
+
+    // Valid verification -> 200
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://challenges.cloudflare.com/turnstile/v0/siteverify");
+      assert.match(String(init.body), /secret=turnstile-secret-123/);
+      assert.match(String(init.body), /response=good-tok/);
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const okRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "reader1@example.com", turnstile_token: "good-tok" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(okRes.status, 200);
+    const subRow = await db
+      .prepare("SELECT status FROM subscribers WHERE email = 'reader1@example.com'")
+      .first();
+    assert.equal(subRow.status, "pending");
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test("Dashboard CMS CRUD, spoiler guard, test-send, media upload, dry-run, and DEMO_MODE", async () => {
+  const db = new D1Memory();
+  const originalFetch = globalThis.fetch;
+  const r2Store = new Map();
+  let testEmailSent = null;
+
+  try {
+    await seedCatalogAndContent(db);
+    const env = makeEnv(db, {
+      ADMIN_TOKEN: "admin-bearer-secret",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_test_123",
+      PUBLIC_MEDIA: {
+        async put(key, data, opts) {
+          r2Store.set(key, { data, httpMetadata: opts?.httpMetadata || {} });
+        },
+        async get(key) {
+          const item = r2Store.get(key);
+          if (!item) return null;
+          return { body: item.data, httpMetadata: item.httpMetadata };
+        },
+      },
+    });
+    const authHeaders = {
+      "content-type": "application/json",
+      authorization: "Bearer admin-bearer-secret",
+    };
+
+    // Dashboard HTML exposes new CMS tabs & widgets
+    const dashRes = await worker.fetch(
+      new Request("https://claravance.example/dashboard", {
+        headers: { authorization: "Bearer admin-bearer-secret" },
+      }),
+      env,
+      {},
+    );
+    const dashHtml = await dashRes.text();
+    assert.match(dashHtml, /data-tab="posts"/);
+    assert.match(dashHtml, /data-tab="media"/);
+    assert.match(dashHtml, /dry-run-btn/);
+    assert.match(dashHtml, /social-counter/);
+
+    // 1. Blog Posts CRUD
+    const createPostRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          title: "Harbor Lantern Notes",
+          dek: "Behind the scenes",
+          category: "Craft",
+          body_md: "# Lanterns\n\nA **bright** beacon.",
+          publish_at: "2026-05-15T12:00:00Z",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(createPostRes.status, 200);
+    const createdPost = (await createPostRes.json()).item;
+    assert.equal(createdPost.id, "harbor-lantern-notes");
+    assert.match(createdPost.body_html, /<h1>Lanterns<\/h1>/);
+    assert.match(createdPost.body_html, /<strong>bright<\/strong>/);
+    assert.equal(createdPost.read_time, "1 min read");
+
+    const listPostsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(listPostsRes.status, 200);
+    assert.ok((await listPostsRes.json()).items.some((p) => p.id === "harbor-lantern-notes"));
+
+    const editPostRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts/harbor-lantern-notes", {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({
+          title: "Harbor Lantern Notes Revised",
+          body_md: "Updated **markdown** copy.",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(editPostRes.status, 200);
+    const editedPost = (await editPostRes.json()).item;
+    assert.equal(editedPost.title, "Harbor Lantern Notes Revised");
+    assert.match(editedPost.body_html, /<strong>markdown<\/strong>/);
+
+    // Public blog post renders the edited post
+    const pubPostRes = await worker.fetch(
+      new Request("https://claravance.example/blog/harbor-lantern-notes"),
+      env,
+      {},
+    );
+    assert.equal(pubPostRes.status, 200);
+    assert.match(await pubPostRes.text(), /Harbor Lantern Notes Revised/);
+
+    const delPostRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts/harbor-lantern-notes", {
+        method: "DELETE",
+        headers: authHeaders,
+      }),
+      env,
+      {},
+    );
+    assert.equal(delPostRes.status, 200);
+
+    // 2. Newsletter create + test-send
+    const createNlRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/newsletters", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: "nl-cms-1",
+          subject: "Summer Harbor Letter",
+          preheader: "New notes",
+          body_md: "Hello **readers**!",
+          send_at: "2026-05-20T12:00:00Z",
+          status: "queued",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(createNlRes.status, 200);
+    const nlJson = await createNlRes.json();
+    assert.match(nlJson.item.body_html, /<strong>readers<\/strong>/);
+
+    globalThis.fetch = async (url, init) => {
+      if (String(url) === "https://api.resend.com/emails") {
+        testEmailSent = JSON.parse(init.body);
+        return new Response(JSON.stringify({ id: "re-test-msg" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+    const testSendRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/newsletters/nl-cms-1/test-send", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ to: "preview@example.com" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(testSendRes.status, 200);
+    assert.deepEqual(testEmailSent.to, ["preview@example.com"]);
+    assert.equal(testEmailSent.subject, "[TEST] Summer Harbor Letter");
+
+    // 3. Social compose with char limit + live spoiler check
+    const tooLongRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          platform: "x",
+          body: "X".repeat(281),
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(tooLongRes.status, 400);
+
+    const spoilerRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          platform: "bluesky",
+          body: "Wait until Valen Thorn enters the harbor!",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(spoilerRes.status, 400);
+    const spoilerJson = await spoilerRes.json();
+    assert.ok(spoilerJson.hits.length >= 1);
+
+    const okSocRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: "soc-cms-1",
+          platform: "bluesky",
+          body: "Check out Book 1 today!",
+          post_at: "2026-05-20T12:00:00Z",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(okSocRes.status, 200);
+
+    // 4. Announcements create, toggle, delete
+    const annCreateRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/announcements", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "ann-cms", title: "Live Q&A Friday" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(annCreateRes.status, 200);
+
+    const annToggleRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/announcements", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "ann-cms", is_active: false }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(annToggleRes.status, 200);
+    assert.equal((await annToggleRes.json()).item.is_active, 0);
+
+    const annDelRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/announcements/ann-cms", {
+        method: "DELETE",
+        headers: authHeaders,
+      }),
+      env,
+      {},
+    );
+    assert.equal(annDelRes.status, 200);
+
+    // 5. Media upload -> R2 + /media/:key fetch
+    const mediaUploadRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/media", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          key: "covers/new-cover.png",
+          content_type: "image/png",
+          data_base64: Buffer.from([137, 80, 78, 71]).toString("base64"),
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(mediaUploadRes.status, 200);
+    const mediaJson = await mediaUploadRes.json();
+    assert.equal(mediaJson.url, "/media/covers/new-cover.png");
+
+    const mediaGetRes = await worker.fetch(
+      new Request("https://claravance.example/media/covers/new-cover.png"),
+      env,
+      {},
+    );
+    assert.equal(mediaGetRes.status, 200);
+    assert.equal(mediaGetRes.headers.get("content-type"), "image/png");
+
+    // 6. Scheduler dry-run (does not call fetch or mutate)
+    globalThis.fetch = () => {
+      throw new Error("dry-run must not call fetch");
+    };
+    const dryRunRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/scheduler/dry-run", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ now: "2026-06-01T12:00:00.000Z" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(dryRunRes.status, 200);
+    const dryJson = await dryRunRes.json();
+    assert.equal(dryJson.ok, true);
+    assert.ok(dryJson.dueNewsletters.some((n) => n.id === "nl-cms-1"));
+    assert.ok(dryJson.dueSocialPosts.some((s) => s.id === "soc-cms-1"));
+
+    // 7. DEMO_MODE blocks writes & external sends while rendering demo bar
+    const demoEnv = makeEnv(db, {
+      ADMIN_TOKEN: "admin-bearer-secret",
+      DEMO_MODE: "true",
+    });
+    const demoHomeRes = await worker.fetch(new Request("https://claravance.example/"), demoEnv, {});
+    assert.match(await demoHomeRes.text(), /Live Read-Only PlotLint Press Demo/);
+
+    const demoSubRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "demo-visitor@example.com" }),
+      }),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoSubRes.status, 200);
+    const demoSubJson = await demoSubRes.json();
+    assert.equal(demoSubJson.ok, true);
+    assert.equal(demoSubJson.demo, true);
+    const demoSubRow = await db
+      .prepare("SELECT * FROM subscribers WHERE email = 'demo-visitor@example.com'")
+      .first();
+    assert.equal(demoSubRow, null);
+
+    const demoWriteRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ title: "Blocked in demo" }),
+      }),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoWriteRes.status, 403);
+    assert.equal((await demoWriteRes.json()).demo, true);
+
+    const demoDryRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/scheduler/dry-run", {
+        method: "POST",
+        headers: authHeaders,
+      }),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoDryRes.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});

@@ -1,0 +1,40 @@
+{
+  "name": "plotlint-press",
+  "version": "0.1.0",
+  "description": "Zero-dependency BYO-Cloudflare author website, newsletter engine, and multi-platform social autopilot consuming PlotLint author-bundle/v1.",
+  "homepage": "https://plotlint.com",
+  "author": "G4GApps",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/G4GApps/plotlint-press.git"
+  },
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "db/",
+    "schemas/",
+    "docs/",
+    "wrangler.toml.template",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "plotlint-press": "./bin/plotlint-press.mjs"
+  },
+  "scripts": {
+    "init": "node ./bin/plotlint-press.mjs init",
+    "import": "node ./bin/plotlint-press.mjs import",
+    "check": "node ./bin/plotlint-press.mjs check",
+    "sync": "node ./bin/plotlint-press.mjs sync",
+    "upload-media": "node ./bin/plotlint-press.mjs upload-media",
+    "setup": "node ./bin/plotlint-press.mjs setup",
+    "preview": "node ./bin/plotlint-press.mjs preview",
+    "deploy-check": "node ./bin/plotlint-press.mjs deploy-check",
+    "test": "node --test test/*.test.mjs"
+  }
+}

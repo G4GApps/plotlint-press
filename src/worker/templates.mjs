@@ -1,0 +1,1846 @@
+import { escapeHtml } from "../lib/markdown.mjs";
+import { PLATFORM_LIMITS } from "../lib/tokens.mjs";
+
+const VALID_THEMES = new Set(["editorial-paper", "coastal-slate", "midnight-ink"]);
+
+function safeJsonParse(raw, fallback) {
+  if (!raw) return fallback;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function escapeXml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function formatDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toISOString().slice(0, 10);
+}
+
+function mediaSrc(pathVal) {
+  if (!pathVal) return "";
+  if (/^https?:\/\//i.test(pathVal) || pathVal.startsWith("/")) return pathVal;
+  return `/media/${pathVal.replace(/^\/+/, "")}`;
+}
+
+function absoluteUrl(baseUrl, pathOrUrl) {
+  if (!pathOrUrl) return "";
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  const cleanBase = String(baseUrl || "").replace(/\/+$/, "");
+  const cleanPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
+  return cleanBase ? `${cleanBase}${cleanPath}` : cleanPath;
+}
+
+function safeJsonLd(obj) {
+  if (!obj) return "";
+  return JSON.stringify(obj).replace(/<\//g, "<\\/");
+}
+
+function resolveTheme(config) {
+  const raw = String(config?.theme || "editorial-paper").trim();
+  return VALID_THEMES.has(raw) ? raw : "editorial-paper";
+}
+
+function hexLuminance(hex) {
+  const clean = String(hex || "").trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
+  const ch = [0, 2, 4].map((i) => {
+    const n = parseInt(clean.slice(i, i + 2), 16) / 255;
+    return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+function resolveAccessibleAccent(rawAccent, theme) {
+  const fallback =
+    theme === "midnight-ink" ? "#e8b468" : theme === "coastal-slate" ? "#2b5b7a" : "#b83630";
+  const candidate = String(rawAccent || "").trim() || fallback;
+  const lum = hexLuminance(candidate);
+  if (lum === null) return fallback;
+  if (theme === "midnight-ink") {
+    return lum < 0.35 ? "#e8b468" : candidate;
+  }
+  return lum > 0.145 ? fallback : candidate;
+}
+
+export function renderLayout({
+  config,
+  title,
+  description = "",
+  content,
+  announcements = [],
+  canonicalPath = "",
+  canonicalUrl = "",
+  ogType = "website",
+  ogImage = "",
+  ogImageAlt = "",
+  noindex = false,
+  jsonLd = null,
+}) {
+  const siteTitle = config?.site_title || config?.author?.name || "PlotLint Press";
+  const authorName = config?.author?.name || siteTitle;
+  const newsletterName = config?.newsletter_name || `${authorName} Dispatches`;
+  const tagline = config?.tagline || config?.author?.tagline || "";
+  const theme = resolveTheme(config);
+  const accent = resolveAccessibleAccent(config?.accent_color, theme);
+  const pageTitle =
+    !title || title === "Home"
+      ? tagline
+        ? `${siteTitle} — ${tagline}`
+        : siteTitle
+      : `${title} — ${siteTitle}`;
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+  const resolvedCanonical = noindex
+    ? ""
+    : canonicalUrl || (baseUrl ? `${baseUrl}${canonicalPath || "/"}` : "");
+  const resolvedDescription = description || tagline || "";
+  const isDemo = Boolean(config?.demo_mode);
+  const rawOgImage =
+    ogImage || config?.og_image || config?.author?.photo || config?.author_photo || (isDemo ? "/assets/og-demo.png" : "");
+  const resolvedOgImage = rawOgImage ? absoluteUrl(baseUrl, mediaSrc(rawOgImage)) : "";
+  const isOgBanner = rawOgImage.includes("og-");
+  const resolvedOgAlt =
+    ogImageAlt ||
+    (resolvedDescription &&
+    !pageTitle.includes(resolvedDescription) &&
+    pageTitle.length + resolvedDescription.length < 140
+      ? `${pageTitle} — ${resolvedDescription}`
+      : pageTitle);
+  const twitterCard = ogType === "book" && !isOgBanner ? "summary" : resolvedOgImage ? "summary_large_image" : "summary";
+  const turnstileSiteKey = String(config?.turnstile_site_key || "").trim();
+
+  const demoBarHtml = isDemo
+    ? `<div class="demo-bar" role="status">Live Read-Only PlotLint Press Demo &middot; Spoiler guard active</div>`
+    : "";
+
+  const bannerHtml = (announcements || [])
+    .map(
+      (a) => `<div class="announcement-banner" role="region" aria-label="Announcement">
+  <div class="container announcement-inner">
+    <div class="announcement-copy">
+      ${a.eyebrow ? `<span class="eyebrow">${escapeHtml(a.eyebrow)}</span>` : ""}
+      <strong>${escapeHtml(a.title)}</strong>
+      ${a.body ? `<span class="announcement-body">${escapeHtml(a.body)}</span>` : ""}
+    </div>
+    ${
+      a.cta_label && a.cta_url
+        ? `<a class="btn btn-sm" href="${escapeHtml(a.cta_url)}">${escapeHtml(a.cta_label)}</a>`
+        : ""
+    }
+  </div>
+</div>`,
+    )
+    .join("\n");
+
+  const jsonLdScripts = (Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [])
+    .filter(Boolean)
+    .map((item) => `  <script type="application/ld+json">${safeJsonLd(item)}</script>`)
+    .join("\n");
+
+  return `<!DOCTYPE html>
+<html lang="en" data-theme="${escapeHtml(theme)}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(pageTitle)}</title>
+  ${resolvedDescription ? `<meta name="description" content="${escapeHtml(resolvedDescription)}">` : ""}
+  <meta name="robots" content="${noindex ? "noindex, nofollow" : "index, follow"}">
+  <meta name="theme-color" content="#faf7f2">
+  ${resolvedCanonical ? `<link rel="canonical" href="${escapeHtml(resolvedCanonical)}">` : ""}
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta property="og:type" content="${escapeHtml(ogType || "website")}">
+  <meta property="og:site_name" content="${escapeHtml(siteTitle)}">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="${escapeHtml(pageTitle)}">
+  ${resolvedDescription ? `<meta property="og:description" content="${escapeHtml(resolvedDescription)}">` : ""}
+  ${resolvedCanonical ? `<meta property="og:url" content="${escapeHtml(resolvedCanonical)}">` : ""}
+  ${resolvedOgImage ? `<meta property="og:image" content="${escapeHtml(resolvedOgImage)}">` : ""}
+  ${resolvedOgImage && isOgBanner ? `<meta property="og:image:width" content="1200">\n  <meta property="og:image:height" content="630">` : ""}
+  ${resolvedOgImage ? `<meta property="og:image:alt" content="${escapeHtml(resolvedOgAlt)}">` : ""}
+  <meta name="twitter:card" content="${escapeHtml(twitterCard)}">
+  <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
+  ${resolvedDescription ? `<meta name="twitter:description" content="${escapeHtml(resolvedDescription)}">` : ""}
+  ${resolvedOgImage ? `<meta name="twitter:image" content="${escapeHtml(resolvedOgImage)}">` : ""}
+  ${resolvedOgImage ? `<meta name="twitter:image:alt" content="${escapeHtml(resolvedOgAlt)}">` : ""}
+  <link rel="alternate" type="application/rss+xml" title="${escapeHtml(siteTitle)} RSS" href="/feed.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Fraunces:ital,opsz,wght@0,9..144,600..700;1,9..144,700&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+${jsonLdScripts}
+  ${turnstileSiteKey ? `<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
+  <style>
+    :root,
+    [data-theme="editorial-paper"] {
+      --paper: #faf7f2;
+      --paper-alt: #f2ece2;
+      --card: #ffffff;
+      --ink: #1c1917;
+      --muted: #57534e;
+      --rule: #e5dfd5;
+      --rule-strong: #d4ccc0;
+      --field-border: #827b73;
+      --header-bg: rgba(250, 247, 242, 0.94);
+      --danger: #b42318;
+      --accent: ${escapeHtml(accent)};
+      --accent-ink: #ffffff;
+      --sage: #246a52;
+      --sage-soft: #e7f4ee;
+      --input-bg: #ffffff;
+      --demo-bg: #f2ece2;
+      --demo-ink: #57534e;
+      --serif: "Fraunces", Georgia, "Palatino Linotype", serif;
+      --prose: "Newsreader", Georgia, "Palatino Linotype", serif;
+      --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --hand: "Caveat", Georgia, cursive;
+    }
+    [data-theme="coastal-slate"] {
+      --paper: #f2f6f9;
+      --paper-alt: #e4ecf1;
+      --card: #ffffff;
+      --ink: #16232e;
+      --muted: #4f6373;
+      --rule: #cbd7e0;
+      --rule-strong: #b8c7d4;
+      --field-border: #687b8a;
+      --header-bg: rgba(242, 246, 249, 0.94);
+      --danger: #b42318;
+      --accent: ${escapeHtml(accent)};
+      --accent-ink: #ffffff;
+      --sage: #246a52;
+      --sage-soft: #e7f4ee;
+      --input-bg: #ffffff;
+      --demo-bg: #e4ecf1;
+      --demo-ink: #4f6373;
+    }
+    [data-theme="midnight-ink"] {
+      color-scheme: dark;
+      --paper: #121519;
+      --paper-alt: #1a1f26;
+      --card: #20262e;
+      --ink: #ece8df;
+      --muted: #9da8b6;
+      --rule: #313945;
+      --rule-strong: #424d5c;
+      --field-border: #6c7785;
+      --header-bg: rgba(18, 21, 25, 0.94);
+      --danger: #fca5a5;
+      --accent: ${escapeHtml(accent)};
+      --accent-ink: #121519;
+      --sage: #3ecf8e;
+      --sage-soft: #182c25;
+      --input-bg: #15191f;
+      --demo-bg: #1a1f26;
+      --demo-ink: #9da8b6;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.62;
+      overflow-x: clip;
+      max-width: 100%;
+      -webkit-font-smoothing: antialiased;
+    }
+    img, svg { max-width: 100%; height: auto; }
+    [hidden] { display: none !important; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0.75rem;
+      z-index: 200;
+      padding: 0.65rem 1.1rem;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-family: var(--sans);
+      font-weight: 700;
+      border-radius: 8px;
+      text-decoration: none;
+    }
+    .skip-link:focus,
+    .skip-link:focus-visible {
+      left: 0.75rem;
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .announcement-banner :focus-visible {
+      outline-color: var(--paper);
+    }
+    main:focus { outline: none; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { text-decoration-thickness: 2px; }
+    input:not([type="checkbox"]):not([type="radio"]), textarea, select {
+      background: var(--input-bg);
+      color: var(--ink);
+      border: 1px solid var(--field-border);
+      border-radius: 10px;
+      font-family: var(--sans);
+      font-size: 16px;
+      min-height: 46px;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+    }
+    input:not([type="checkbox"]):not([type="radio"])::placeholder,
+    textarea::placeholder {
+      color: var(--muted);
+      opacity: 1;
+    }
+    input[type="checkbox"], input[type="radio"] {
+      width: auto;
+      min-height: 20px;
+      accent-color: var(--accent);
+    }
+    .dash-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+    .dash-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+    .dash-grid-ann-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 0.6rem; }
+    .dash-grid-ann-cta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px; gap: 0.6rem; }
+    .container { width: min(1060px, calc(100% - 2.5rem)); margin: 0 auto; }
+    .demo-bar {
+      background: var(--demo-bg);
+      color: var(--demo-ink);
+      font-family: var(--sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-align: center;
+      padding: 0.45rem 1rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .announcement-banner {
+      background: var(--ink);
+      color: var(--paper);
+      font-family: var(--sans);
+      font-size: 0.9rem;
+      padding: 0.65rem 0;
+    }
+    .announcement-banner .btn {
+      background: var(--paper);
+      color: var(--ink);
+      border-color: var(--paper);
+    }
+    .announcement-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .announcement-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .eyebrow {
+      font-family: var(--sans);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 700;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      border-bottom: 1px solid var(--rule);
+      padding: 0.95rem 0;
+      background: var(--header-bg);
+      backdrop-filter: blur(8px);
+    }
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand {
+      font-family: var(--serif);
+      font-size: 1.38rem;
+      font-weight: 700;
+      color: var(--ink);
+      text-decoration: none;
+      letter-spacing: -0.02em;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      font-family: var(--sans);
+      font-size: 0.94rem;
+    }
+    .nav-links a { color: var(--muted); text-decoration: none; font-weight: 500; }
+    .nav-links a:hover { color: var(--accent); }
+    .press-menu-btn {
+      display: none;
+      width: 44px;
+      height: 44px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      border: 1px solid var(--field-border);
+      background: var(--card);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .press-mobile-nav {
+      display: none;
+      flex-direction: column;
+      gap: 0.3rem;
+      padding: 0.75rem 0 0.35rem;
+    }
+    .press-mobile-nav.is-open { display: flex; }
+    .press-mobile-nav a {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 0.75rem;
+      border-radius: 8px;
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .press-mobile-nav a:hover { background: var(--paper-alt); }
+    main { padding: 3rem 0 4.5rem; min-height: 60vh; }
+    h1, h2, h3 {
+      font-family: var(--serif);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      margin-top: 0;
+      color: var(--ink);
+    }
+    h1 { font-size: clamp(2rem, 4vw, 3.1rem); margin-bottom: 0.75rem; }
+    h2 { font-size: clamp(1.45rem, 2.5vw, 1.85rem); margin-bottom: 0.9rem; }
+    .lead { font-family: var(--prose); font-size: 1.24rem; color: var(--muted); margin-top: 0; line-height: 1.55; }
+    .muted { color: var(--muted); font-family: var(--sans); font-size: 0.88rem; }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 0.65rem;
+    }
+    .kicker::before {
+      content: "";
+      width: 22px;
+      height: 2px;
+      background: var(--accent);
+      display: inline-block;
+    }
+    .safe-pill {
+      display: inline-block;
+      margin-top: 0.85rem;
+      padding: 0.3rem 0.75rem;
+      border-radius: 999px;
+      background: var(--sage-soft);
+      color: var(--sage);
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .hero-showcase {
+      display: grid;
+      grid-template-columns: minmax(220px, 310px) minmax(0, 1fr);
+      gap: 3rem;
+      align-items: center;
+      padding-bottom: 2.75rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .hero-cover-link {
+      display: block;
+      border-radius: 12px;
+      overflow: hidden;
+      aspect-ratio: 2 / 3;
+      box-shadow: 10px 22px 44px rgba(28, 25, 23, 0.25);
+      background: #181a1f;
+    }
+    .hero-cover-link img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.25rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 1.5rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 16px;
+      padding: 1.45rem;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 46px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-family: var(--sans);
+      font-size: 0.94rem;
+      font-weight: 600;
+      padding: 0 1.2rem;
+      border-radius: 10px;
+      border: 1px solid var(--accent);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-sm { min-height: 44px; padding: 0 0.95rem; font-size: 0.86rem; }
+    .btn-outline {
+      background: var(--card);
+      border-color: var(--field-border);
+      color: var(--ink);
+    }
+    .badge {
+      display: inline-block;
+      font-family: var(--sans);
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 600;
+      padding: 0.18rem 0.5rem;
+      border: 1px solid var(--rule);
+      border-radius: 999px;
+      color: var(--muted);
+      background: var(--paper-alt);
+    }
+    .cover-img {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid var(--rule);
+      margin-bottom: 1rem;
+      display: block;
+      background: var(--paper-alt);
+      box-shadow: 6px 14px 28px rgba(28, 25, 23, 0.14);
+    }
+    .book-detail-grid {
+      display: grid;
+      grid-template-columns: minmax(190px, 280px) minmax(0, 1fr);
+      gap: 2rem;
+      align-items: start;
+    }
+    .author-hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1.5rem;
+      padding-bottom: 2rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .author-photo {
+      width: 104px;
+      height: 104px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid var(--rule);
+      flex-shrink: 0;
+    }
+    .section { margin-top: 3rem; }
+    .site-footer {
+      border-top: 1px solid var(--rule);
+      background: var(--paper-alt);
+      padding: 2.75rem 0;
+    }
+    .footer-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.75rem;
+      align-items: start;
+    }
+    .footer-hand {
+      font-family: var(--hand);
+      font-size: 1.45rem;
+      color: var(--accent);
+      font-weight: 700;
+      margin: 0 0 0.25rem;
+    }
+    .subscribe-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+      margin-top: 0.65rem;
+    }
+    .subscribe-form input[type="email"] {
+      flex: 1 1 210px;
+      padding: 0.55rem 0.85rem;
+    }
+    .hp-field {
+      position: absolute;
+      left: -9999px;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    .prose {
+      font-family: var(--prose);
+      font-size: 1.12rem;
+      line-height: 1.72;
+      max-width: 720px;
+    }
+    .prose img { max-width: 100%; height: auto; border-radius: 10px; }
+    .prose blockquote {
+      border-left: 3px solid var(--accent);
+      margin: 1.25rem 0;
+      padding: 0.25rem 1.1rem;
+      color: var(--muted);
+      font-style: italic;
+    }
+    @media (max-width: 760px) {
+      .container { width: calc(100% - 2rem); }
+      .nav-links { display: none; }
+      .press-menu-btn { display: inline-flex; }
+      main { padding: 2rem 0 3.25rem; }
+      .dash-grid-2, .dash-grid-3, .dash-grid-ann-top, .dash-grid-ann-cta {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .hero-showcase {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1.6rem;
+        text-align: center;
+      }
+      .hero-cover-link {
+        width: 220px;
+        margin: 0 auto;
+      }
+      .kicker { justify-content: center; }
+      .hero-actions { justify-content: center; flex-direction: column; }
+      .hero-actions .btn { width: 100%; }
+      .book-detail-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body class="theme-${escapeHtml(theme)}">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  ${demoBarHtml}
+  ${bannerHtml}
+  <header class="site-header">
+    <div class="container">
+      <div class="nav-bar">
+        <a class="brand" href="/">${escapeHtml(siteTitle)}</a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/"${canonicalPath === "/" ? ' aria-current="page"' : ""}>Home</a>
+          <a href="/books"${canonicalPath === "/books" || canonicalPath.startsWith("/books/") ? ' aria-current="page"' : ""}>Books</a>
+          <a href="/blog"${canonicalPath === "/blog" || canonicalPath.startsWith("/blog/") ? ' aria-current="page"' : ""}>Blog</a>
+          <a href="/newsletter"${canonicalPath === "/newsletter" ? ' aria-current="page"' : ""}>Newsletter</a>
+        </nav>
+        <button id="press-menu-btn" class="press-menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="press-mobile-nav">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 7H20M4 12H20M4 17H20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <nav id="press-mobile-nav" class="press-mobile-nav" aria-label="Mobile navigation" hidden>
+        <a href="/"${canonicalPath === "/" ? ' aria-current="page"' : ""}>Home</a>
+        <a href="/books"${canonicalPath === "/books" || canonicalPath.startsWith("/books/") ? ' aria-current="page"' : ""}>Books</a>
+        <a href="/blog"${canonicalPath === "/blog" || canonicalPath.startsWith("/blog/") ? ' aria-current="page"' : ""}>Blog</a>
+        <a href="/newsletter"${canonicalPath === "/newsletter" ? ' aria-current="page"' : ""}>Newsletter</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main-content" tabindex="-1" class="container">
+    ${content}
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <strong>${escapeHtml(newsletterName)}</strong>
+        ${tagline ? `<p class="muted">${escapeHtml(tagline)}</p>` : ""}
+        <p class="muted">&copy; ${new Date().getUTCFullYear()} ${escapeHtml(authorName)} &middot; <a href="/feed.xml">RSS</a> &middot; <a href="/sitemap.xml">Sitemap</a></p>
+      </div>
+      <div>
+        <p class="footer-hand">Zero spoilers, ever.</p>
+        <label for="footer-subscribe-email"><strong>Subscribe to reader dispatches</strong></label>
+        <form id="footer-subscribe-form" class="subscribe-form" method="post" action="/api/subscribe">
+          <input id="footer-subscribe-email" type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
+          <div class="hp-field" aria-hidden="true">
+            <label>Company <input type="text" name="company" tabindex="-1" autocomplete="off"></label>
+          </div>
+          ${turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(turnstileSiteKey)}" style="flex-basis:100%;"></div>` : ""}
+          <button class="btn" type="submit">Subscribe</button>
+        </form>
+        <p id="footer-subscribe-msg" class="muted" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </footer>
+  <script>
+    (function () {
+      var mBtn = document.getElementById("press-menu-btn");
+      var mNav = document.getElementById("press-mobile-nav");
+      if (mBtn && mNav) {
+        function setMenu(open, restore) {
+          mNav.hidden = !open;
+          mNav.classList.toggle("is-open", open);
+          mBtn.setAttribute("aria-expanded", open ? "true" : "false");
+          if (!open && restore) mBtn.focus();
+        }
+        mBtn.addEventListener("click", function () {
+          setMenu(mNav.hidden, false);
+        });
+        mNav.querySelectorAll("a").forEach(function (lnk) {
+          lnk.addEventListener("click", function () { setMenu(false, false); });
+        });
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && !mNav.hidden) {
+            setMenu(false, true);
+          }
+        });
+      }
+      var form = document.getElementById("footer-subscribe-form");
+      if (!form || !window.fetch) return;
+      var msg = document.getElementById("footer-subscribe-msg");
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var data = new FormData(form);
+        var payload = {
+          email: data.get("email"),
+          company: data.get("company"),
+          turnstile_token: data.get("cf-turnstile-response") || ""
+        };
+        msg.textContent = "Sending...";
+        fetch("/api/subscribe", {
+          method: "POST",
+          headers: { "content-type": "application/json", "accept": "application/json" },
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+          .then(function (res) {
+            if (!res.ok) {
+              msg.textContent = (res.body && res.body.error) || "Subscription failed.";
+            } else if (res.body && res.body.demo) {
+              msg.textContent = res.body.message || "Demo mode: subscription simulated.";
+            } else if (res.body.status === "active") {
+              msg.textContent = "You are subscribed.";
+              form.reset();
+            } else {
+              msg.textContent = "Check your inbox to confirm your subscription.";
+              form.reset();
+            }
+          })
+          .catch(function () {
+            msg.textContent = "Network error. Please try again.";
+          });
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+export function renderHomePage({ config, books = [], latestPosts = [], announcements = [] }) {
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const tagline = config?.tagline || config?.author?.tagline || "";
+  const bio = config?.author?.bio || "";
+  const authorPhoto = config?.author?.photo || config?.author_photo || "";
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+
+  const booksHtml = books.length
+    ? `<div class="grid">${books
+        .slice(0, 6)
+        .map(
+          (b) => `<article class="card">
+  ${b.cover_path ? `<img class="cover-img" src="${escapeHtml(mediaSrc(b.cover_path))}" alt="${escapeHtml(b.title)} cover">` : ""}
+  <div class="muted">${escapeHtml(b.series_title || b.series_slug)} &middot; Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(b.status)}</span></div>
+  <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
+  ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
+</article>`,
+        )
+        .join("\n")}</div>`
+    : `<p class="muted">No books cataloged yet.</p>`;
+
+  const postsHtml = latestPosts.length
+    ? `<div class="grid">${latestPosts
+        .map(
+          (p) => `<article class="card">
+  <div class="muted">${escapeHtml(formatDate(p.publish_at))}${p.category ? ` &middot; ${escapeHtml(p.category)}` : ""}</div>
+  <h3><a href="/blog/${escapeHtml(p.id)}">${escapeHtml(p.title)}</a></h3>
+  ${p.dek ? `<p>${escapeHtml(p.dek)}</p>` : p.excerpt ? `<p>${escapeHtml(p.excerpt)}</p>` : ""}
+</article>`,
+        )
+        .join("\n")}</div>`
+    : `<p class="muted">No published dispatches yet.</p>`;
+
+  const leadBook = books[0];
+  const authorBannerHtml = `<section class="author-hero"${leadBook && leadBook.cover_path ? ' style="padding-bottom:1.5rem;margin-bottom:2rem;"' : ""}>
+  ${authorPhoto ? `<img class="author-photo" src="${escapeHtml(mediaSrc(authorPhoto))}" alt="${escapeHtml(authorName)}">` : ""}
+  <div>
+    <h1>${escapeHtml(authorName)}</h1>
+    ${tagline ? `<p class="lead">${escapeHtml(tagline)}</p>` : ""}
+    ${bio ? `<p>${escapeHtml(bio)}</p>` : ""}
+    ${
+      leadBook && leadBook.cover_path
+        ? ""
+        : `<div class="hero-actions"><a class="btn" href="/books">Explore the Books</a> <a class="btn btn-outline" href="/blog">Read the Blog</a></div>`
+    }
+  </div>
+</section>`;
+
+  const featuredBookHtml = leadBook && leadBook.cover_path
+    ? `<section class="hero-showcase">
+  <a class="hero-cover-link" href="/books/${escapeHtml(leadBook.book_id)}" aria-label="View details for ${escapeHtml(leadBook.title)}">
+    <img src="${escapeHtml(mediaSrc(leadBook.cover_path))}" alt="">
+  </a>
+  <div>
+    <div class="kicker">${escapeHtml(leadBook.series_title || leadBook.series_slug)} &middot; Book ${escapeHtml(leadBook.number)}</div>
+    <h2 style="font-size:clamp(1.75rem,3vw,2.45rem);margin-bottom:0.65rem;">${escapeHtml(leadBook.title)}</h2>
+    ${leadBook.blurb ? `<p class="lead">${escapeHtml(leadBook.blurb)}</p>` : ""}
+    <div class="hero-actions">
+      <a class="btn" href="/books/${escapeHtml(leadBook.book_id)}">Explore Book Details</a>
+      <a class="btn btn-outline" href="/blog">Read Field Notes</a>
+    </div>
+    <div><span class="safe-pill">Spoiler-Safe Canon &middot; Zero future book leaks</span></div>
+  </div>
+</section>`
+    : "";
+
+  const content = `${authorBannerHtml}
+${featuredBookHtml}
+<section class="section">
+  <h2>Books</h2>
+  ${booksHtml}
+</section>
+<section class="section">
+  <h2>Latest Field Notes</h2>
+  ${postsHtml}
+</section>`;
+
+  const homeDescription =
+    tagline && bio && !bio.includes(tagline)
+      ? `${tagline}. ${bio}`
+      : bio || tagline || `${authorName} — official author reading room and book catalog.`;
+
+  const personLd = {
+    "@context": "https://schema.org",
+    "@type": "Person",
+    name: authorName,
+    url: absoluteUrl(baseUrl, "/"),
+    ...(bio || tagline ? { description: homeDescription } : {}),
+    ...(authorPhoto ? { image: absoluteUrl(baseUrl, mediaSrc(authorPhoto)) } : {}),
+  };
+
+  const webSiteLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: config?.site_title || authorName,
+    url: absoluteUrl(baseUrl, "/"),
+    description: homeDescription,
+    author: { "@type": "Person", name: authorName },
+  };
+
+  return renderLayout({
+    config,
+    title: "Home",
+    description: homeDescription,
+    content,
+    announcements,
+    canonicalPath: "/",
+    ogType: "website",
+    ogImage: authorPhoto || "",
+    jsonLd: [personLd, webSiteLd],
+  });
+}
+
+export function renderBooksPage({ config, books = [], announcements = [] }) {
+  const groups = new Map();
+  for (const b of books) {
+    const key = b.series_slug || "standalone";
+    if (!groups.has(key)) {
+      groups.set(key, {
+        slug: key,
+        title: b.series_title || key,
+        items: [],
+      });
+    }
+    groups.get(key).items.push(b);
+  }
+
+  let body = `<h1>Books</h1>`;
+  if (!books.length) {
+    body += `<p class="muted">No books have been added to the catalog yet.</p>`;
+  } else {
+    for (const group of groups.values()) {
+      group.items.sort((a, b) => (a.number || 0) - (b.number || 0));
+      body += `<section class="section">
+  <h2>${escapeHtml(group.title)}</h2>
+  <div class="grid">
+    ${group.items
+      .map(
+        (b) => `<article class="card">
+      ${b.cover_path ? `<img class="cover-img" src="${escapeHtml(mediaSrc(b.cover_path))}" alt="${escapeHtml(b.title)} cover">` : ""}
+      <div class="muted">Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(b.status)}</span></div>
+      <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
+      ${b.subtitle ? `<p class="muted">${escapeHtml(b.subtitle)}</p>` : ""}
+      ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
+    </article>`,
+      )
+      .join("\n")}
+  </div>
+</section>`;
+    }
+  }
+
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+  const pageDesc = `Explore published and upcoming books, series guides, and editions by ${authorName}.`;
+  const collectionLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: `Books Catalog & Series — ${authorName}`,
+    url: absoluteUrl(baseUrl, "/books"),
+    description: pageDesc,
+  };
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl(baseUrl, "/") },
+      { "@type": "ListItem", position: 2, name: "Books", item: absoluteUrl(baseUrl, "/books") },
+    ],
+  };
+
+  return renderLayout({
+    config,
+    title: "Books Catalog & Series",
+    description: pageDesc,
+    content: body,
+    announcements,
+    canonicalPath: "/books",
+    jsonLd: [collectionLd, breadcrumbLd],
+  });
+}
+
+export function renderBookDetailPage({ config, book, announcements = [] }) {
+  const storeLinks = safeJsonParse(book.store_links, {});
+  const linkEntries = Object.entries(storeLinks).filter(([, url]) => typeof url === "string" && url.trim());
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const canonicalPath = `/books/${encodeURIComponent(book.book_id)}`;
+
+  const statsParts = [];
+  if (book.word_count > 0) statsParts.push(`${book.word_count.toLocaleString("en-US")} words`);
+  if (book.chapter_count > 0) statsParts.push(`${book.chapter_count} chapters`);
+  if (book.scene_count > 0) statsParts.push(`${book.scene_count} scenes`);
+
+  const coverHtml = book.cover_path
+    ? `<div><img class="cover-img" src="${escapeHtml(mediaSrc(book.cover_path))}" alt="${escapeHtml(book.title)} cover"></div>`
+    : "";
+
+  const infoHtml = `<div>
+  <div class="muted"><a href="/books"><span aria-hidden="true">&larr;</span> All Books</a> &middot; ${escapeHtml(book.series_title || book.series_slug)} #${escapeHtml(book.number)} <span class="badge">${escapeHtml(book.status)}</span></div>
+  <h1 style="margin-top:0.5rem;">${escapeHtml(book.title)}</h1>
+  ${book.subtitle ? `<p class="lead">${escapeHtml(book.subtitle)}</p>` : ""}
+  ${book.blurb ? `<p>${escapeHtml(book.blurb)}</p>` : ""}
+  ${statsParts.length ? `<p class="muted">${escapeHtml(statsParts.join(" · "))}</p>` : ""}
+  ${
+    linkEntries.length
+      ? `<div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-top:1rem;">${linkEntries
+          .map(
+            ([label, url]) =>
+              `<a class="btn" href="${escapeHtml(url)}" rel="noopener noreferrer">${escapeHtml(label)}</a>`,
+          )
+          .join("\n")}</div>`
+      : ""
+  }
+</div>`;
+
+  const content = `<article class="card">
+  ${book.cover_path ? `<div class="book-detail-grid">${coverHtml}${infoHtml}</div>` : infoHtml}
+</article>`;
+
+  const bookLd = {
+    "@context": "https://schema.org",
+    "@type": "Book",
+    name: book.title,
+    url: absoluteUrl(baseUrl, canonicalPath),
+    author: {
+      "@type": "Person",
+      name: authorName,
+    },
+    ...(book.blurb || book.subtitle ? { description: book.blurb || book.subtitle } : {}),
+    ...(book.cover_path ? { image: absoluteUrl(baseUrl, mediaSrc(book.cover_path)) } : {}),
+    ...(book.series_title || book.series_slug
+      ? { isPartOf: { "@type": "BookSeries", name: book.series_title || book.series_slug } }
+      : {}),
+    ...(book.number ? { position: book.number } : {}),
+  };
+
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl(baseUrl, "/") },
+      { "@type": "ListItem", position: 2, name: "Books", item: absoluteUrl(baseUrl, "/books") },
+      { "@type": "ListItem", position: 3, name: book.title, item: absoluteUrl(baseUrl, canonicalPath) },
+    ],
+  };
+
+  return renderLayout({
+    config,
+    title: book.title,
+    description: book.blurb || book.subtitle || "",
+    content,
+    announcements,
+    canonicalPath,
+    ogType: "book",
+    ogImage: book.cover_path || "",
+    jsonLd: [bookLd, breadcrumbLd],
+  });
+}
+
+export function renderBlogIndex({ config, posts = [], announcements = [] }) {
+  const listHtml = posts.length
+    ? posts
+        .map(
+          (p) => `<article class="card" style="margin-bottom:1.15rem;">
+  <div class="muted">${escapeHtml(formatDate(p.publish_at))}${p.category ? ` &middot; ${escapeHtml(p.category)}` : ""}${p.read_time ? ` &middot; ${escapeHtml(p.read_time)}` : ""}</div>
+  <h2 style="margin-top:0.35rem;"><a href="/blog/${escapeHtml(p.id)}">${escapeHtml(p.title)}</a></h2>
+  ${p.dek ? `<p>${escapeHtml(p.dek)}</p>` : p.excerpt ? `<p>${escapeHtml(p.excerpt)}</p>` : ""}
+</article>`,
+        )
+        .join("\n")
+    : `<p class="muted">No published blog posts yet.</p>`;
+
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+  const pageDesc = `Field notes, behind-the-scenes dispatches, and craft essays from ${authorName}.`;
+  const blogLd = {
+    "@context": "https://schema.org",
+    "@type": "Blog",
+    name: `Blog & Field Notes — ${authorName}`,
+    url: absoluteUrl(baseUrl, "/blog"),
+    description: pageDesc,
+  };
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl(baseUrl, "/") },
+      { "@type": "ListItem", position: 2, name: "Blog", item: absoluteUrl(baseUrl, "/blog") },
+    ],
+  };
+
+  return renderLayout({
+    config,
+    title: "Blog & Field Notes",
+    description: pageDesc,
+    content: `<h1>Blog</h1>\n${listHtml}`,
+    announcements,
+    canonicalPath: "/blog",
+    jsonLd: [blogLd, breadcrumbLd],
+  });
+}
+
+export function renderBlogPost({ config, post, announcements = [] }) {
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const canonicalPath = `/blog/${encodeURIComponent(post.id)}`;
+
+  const content = `<article class="prose">
+  <div class="muted"><a href="/blog"><span aria-hidden="true">&larr;</span> Blog</a> &middot; ${escapeHtml(formatDate(post.publish_at))}${post.category ? ` &middot; ${escapeHtml(post.category)}` : ""}${post.read_time ? ` &middot; ${escapeHtml(post.read_time)}` : ""}</div>
+  <h1 style="margin-top:0.5rem;">${escapeHtml(post.title)}</h1>
+  ${post.dek ? `<p class="lead">${escapeHtml(post.dek)}</p>` : ""}
+  ${
+    post.hero_image
+      ? `<figure style="margin:1.25rem 0;">
+      <img src="${escapeHtml(mediaSrc(post.hero_image))}" alt="${escapeHtml(post.title)}">
+      ${post.hero_caption ? `<figcaption class="muted">${escapeHtml(post.hero_caption)}</figcaption>` : ""}
+    </figure>`
+      : ""
+  }
+  <div>${post.body_html || ""}</div>
+</article>`;
+
+  const postLd = {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: post.title,
+    url: absoluteUrl(baseUrl, canonicalPath),
+    datePublished: post.publish_at,
+    author: {
+      "@type": "Person",
+      name: authorName,
+    },
+    ...(post.dek || post.excerpt ? { description: post.dek || post.excerpt } : {}),
+    ...(post.hero_image ? { image: absoluteUrl(baseUrl, mediaSrc(post.hero_image)) } : {}),
+  };
+
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl(baseUrl, "/") },
+      { "@type": "ListItem", position: 2, name: "Blog", item: absoluteUrl(baseUrl, "/blog") },
+      { "@type": "ListItem", position: 3, name: post.title, item: absoluteUrl(baseUrl, canonicalPath) },
+    ],
+  };
+
+  const rawDek = String(post.dek || "").trim();
+  const rawExcerpt = String(post.excerpt || "").replace(/\s+/g, " ").trim();
+  const resolvedPostDesc =
+    rawDek.length >= 70
+      ? rawDek
+      : rawExcerpt.length >= 70
+        ? rawExcerpt.slice(0, 158)
+        : rawDek || rawExcerpt || "";
+
+  return renderLayout({
+    config,
+    title: post.title,
+    description: resolvedPostDesc,
+    content,
+    announcements,
+    canonicalPath,
+    ogType: "article",
+    ogImage: post.hero_image || "",
+    jsonLd: [postLd, breadcrumbLd],
+  });
+}
+
+export function renderNewsletterArchive({ config, issues = [], announcements = [] }) {
+  const name = config?.newsletter_name || "Newsletter Archive";
+  const body = issues.length
+    ? issues
+        .map(
+          (i) => `<article class="card" style="margin-bottom:1.25rem;">
+  <div class="muted">${escapeHtml(formatDate(i.sent_at || i.send_at))}</div>
+  <h2 style="margin-top:0.35rem;">${escapeHtml(i.subject)}</h2>
+  ${i.preheader ? `<p class="muted">${escapeHtml(i.preheader)}</p>` : ""}
+  <div class="prose">${i.body_html || ""}</div>
+</article>`,
+        )
+        .join("\n")
+    : `<p class="muted">No newsletter issues have been sent yet.</p>`;
+
+  const authorName = config?.author?.name || config?.site_title || "Author";
+  const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
+  const newsletterTitle =
+    `${name} — ${authorName}`.length >= 30 ? name : "Newsletter & Reader Dispatches";
+  const pageDesc = `Archive of reader dispatches, release notes, and updates from ${name} by ${authorName}.`;
+  const collectionLd = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: `${newsletterTitle} — ${authorName}`,
+    url: absoluteUrl(baseUrl, "/newsletter"),
+    description: pageDesc,
+  };
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl(baseUrl, "/") },
+      { "@type": "ListItem", position: 2, name: "Newsletter", item: absoluteUrl(baseUrl, "/newsletter") },
+    ],
+  };
+
+  return renderLayout({
+    config,
+    title: newsletterTitle,
+    description: pageDesc,
+    content: `<h1>${escapeHtml(name)}</h1>\n${body}`,
+    announcements,
+    canonicalPath: "/newsletter",
+    jsonLd: [collectionLd, breadcrumbLd],
+  });
+}
+
+export function renderRssFeed({ config, siteUrl, posts = [] }) {
+  const base = String(siteUrl || config?.site_url || "https://example.invalid").replace(/\/+$/, "");
+  const siteTitle = config?.site_title || config?.author?.name || "PlotLint Press";
+  const desc = config?.tagline || config?.author?.tagline || `${siteTitle} RSS Feed`;
+
+  const items = posts
+    .map((p) => {
+      const link = `${base}/blog/${encodeURIComponent(p.id)}`;
+      const pub = p.publish_at ? new Date(p.publish_at) : new Date();
+      const pubDate = Number.isNaN(pub.getTime()) ? new Date().toUTCString() : pub.toUTCString();
+      const summary = p.dek || p.excerpt || "";
+      return `    <item>
+      <title>${escapeXml(p.title)}</title>
+      <link>${escapeXml(link)}</link>
+      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <pubDate>${escapeXml(pubDate)}</pubDate>
+      <description>${escapeXml(summary || p.body_html || "")}</description>
+    </item>`;
+    })
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>${escapeXml(siteTitle)}</title>
+    <link>${escapeXml(base)}</link>
+    <description>${escapeXml(desc)}</description>
+${items}
+  </channel>
+</rss>`;
+}
+
+export function renderSitemap({ siteUrl, books = [], posts = [] }) {
+  const base = String(siteUrl || "https://example.invalid").replace(/\/+$/, "");
+  const urls = [
+    { loc: `${base}/`, lastmod: null },
+    { loc: `${base}/books`, lastmod: null },
+    { loc: `${base}/blog`, lastmod: null },
+    { loc: `${base}/newsletter`, lastmod: null },
+    ...books.map((b) => ({
+      loc: `${base}/books/${encodeURIComponent(b.book_id)}`,
+      lastmod: b.updated_at ? formatDate(b.updated_at) : null,
+    })),
+    ...posts.map((p) => ({
+      loc: `${base}/blog/${encodeURIComponent(p.id)}`,
+      lastmod: p.updated_at || p.publish_at ? formatDate(p.updated_at || p.publish_at) : null,
+    })),
+  ];
+
+  const entries = urls
+    .map(
+      (u) => `  <url>
+    <loc>${escapeXml(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${escapeXml(u.lastmod)}</lastmod>` : ""}
+  </url>`,
+    )
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${entries}
+</urlset>`;
+}
+
+export function renderStatusPage({
+  config,
+  heading,
+  message,
+  actionUrl = "/",
+  actionLabel = "Return Home",
+  extraHtml = "",
+  announcements = [],
+  canonicalPath = "",
+}) {
+  const content = `<section class="card" style="max-width:620px;margin:1.5rem auto;">
+  <h1>${escapeHtml(heading)}</h1>
+  <p>${escapeHtml(message)}</p>
+  ${extraHtml}
+  ${actionUrl ? `<p style="margin-top:1.25rem;"><a class="btn" href="${escapeHtml(actionUrl)}">${escapeHtml(actionLabel)}</a></p>` : ""}
+</section>`;
+
+  return renderLayout({ config, title: heading, content, announcements, canonicalPath, noindex: true });
+}
+
+export function renderDashboardHtml({ config, siteUrl, authenticated = false }) {
+  const siteTitle = config?.site_title || config?.author?.name || "PlotLint Press";
+  const base = String(siteUrl || config?.site_url || "").replace(/\/+$/, "");
+  const isDemo = Boolean(config?.demo_mode);
+  const platformLimitsJson = JSON.stringify({
+    ...PLATFORM_LIMITS,
+    ...(config?.platforms?.limits || {}),
+  }).replace(/<\//g, "<\\/");
+
+  const content = `<div id="dashboard-root" data-authenticated="${authenticated ? "true" : "false"}" data-demo="${isDemo ? "true" : "false"}" data-site-url="${escapeHtml(base)}">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
+    <div>
+      <h1>Admin Dashboard</h1>
+      <p class="muted">${escapeHtml(siteTitle)} operations console${isDemo ? " (read-only demo)" : ""}</p>
+    </div>
+    <button id="logout-btn" class="btn btn-outline" type="button" style="${authenticated ? "" : "display:none;"}">Log out</button>
+  </div>
+
+  <section id="login-panel" class="card" style="max-width:440px;margin:1.5rem 0;${authenticated ? "display:none;" : ""}">
+    <h2>Sign in</h2>
+    <form id="login-form">
+      <label for="admin-password" class="muted">Admin Password</label>
+      <input id="admin-password" type="password" name="password" autocomplete="current-password" required style="width:100%;padding:0.55rem;margin:0.4rem 0 0.85rem;">
+      <button class="btn" type="submit">Sign in</button>
+      <p id="login-error" class="muted" role="alert" style="color:var(--danger);"></p>
+    </form>
+  </section>
+
+  <section id="app-panel" style="${authenticated ? "" : "display:none;"}">
+    <div id="dash-tabs" role="tablist" aria-label="Dashboard sections" style="display:flex;flex-wrap:wrap;gap:0.5rem;margin:1.25rem 0;">
+      <button id="dash-tab-overview" class="btn btn-sm" data-tab="overview" role="tab" aria-selected="true" aria-controls="dash-view" type="button">Overview</button>
+      <button id="dash-tab-posts" class="btn btn-sm btn-outline" data-tab="posts" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Posts</button>
+      <button id="dash-tab-newsletters" class="btn btn-sm btn-outline" data-tab="newsletters" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Newsletters</button>
+      <button id="dash-tab-social" class="btn btn-sm btn-outline" data-tab="social" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Social Queue</button>
+      <button id="dash-tab-replies" class="btn btn-sm btn-outline" data-tab="replies" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Replies</button>
+      <button id="dash-tab-subscribers" class="btn btn-sm btn-outline" data-tab="subscribers" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Subscribers</button>
+      <button id="dash-tab-announcements" class="btn btn-sm btn-outline" data-tab="announcements" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Announcements</button>
+      <button id="dash-tab-media" class="btn btn-sm btn-outline" data-tab="media" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Media</button>
+      <button id="dash-tab-settings" class="btn btn-sm btn-outline" data-tab="settings" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Settings</button>
+    </div>
+    <div id="dash-status" class="muted" role="status" aria-live="polite" style="margin-bottom:0.75rem;"></div>
+    <div id="dash-view" class="card" role="tabpanel" aria-labelledby="dash-tab-overview">Loading...</div>
+  </section>
+</div>
+<script>
+(function () {
+  var PLATFORM_LIMITS = ${platformLimitsJson};
+  var root = document.getElementById("dashboard-root");
+  var loginPanel = document.getElementById("login-panel");
+  var appPanel = document.getElementById("app-panel");
+  var logoutBtn = document.getElementById("logout-btn");
+  var dashStatus = document.getElementById("dash-status");
+  var dashView = document.getElementById("dash-view");
+  var activeTab = "overview";
+  var cachedPosts = [];
+
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  }
+
+  function setStatus(msg, isError) {
+    dashStatus.textContent = msg || "";
+    dashStatus.style.color = isError ? "var(--danger)" : "var(--muted)";
+  }
+
+  async function api(path, opts) {
+    var r = await fetch(path, opts || {});
+    if (r.status === 401) {
+      loginPanel.style.display = "";
+      appPanel.style.display = "none";
+      logoutBtn.style.display = "none";
+      throw new Error("Unauthorized");
+    }
+    var data = await r.json().catch(function () { return {}; });
+    if (!r.ok) {
+      var errMsg = data.error || ("Request failed (" + r.status + ")");
+      if (Array.isArray(data.hits) && data.hits.length) {
+        errMsg += ": " + data.hits.map(function (h) { return h.term + " (" + h.book_id + ")"; }).join(", ");
+      }
+      throw new Error(errMsg);
+    }
+    return data;
+  }
+
+  function utcNowIso() {
+    return new Date().toISOString().slice(0, 19) + "Z";
+  }
+
+  function updateSocialCounter() {
+    var platEl = document.getElementById("social-platform");
+    var bodyEl = document.getElementById("social-body");
+    var counterEl = document.getElementById("social-counter");
+    if (!platEl || !bodyEl || !counterEl) return;
+    var limit = PLATFORM_LIMITS[platEl.value] || 300;
+    var len = bodyEl.value.length;
+    counterEl.textContent = len + " / " + limit + " characters";
+    counterEl.style.color = len > limit ? "var(--danger)" : "var(--muted)";
+  }
+
+  var dashTabsEl = document.getElementById("dash-tabs");
+  if (dashTabsEl) {
+    dashTabsEl.addEventListener("keydown", function (e) {
+      var tabs = Array.prototype.slice.call(dashTabsEl.querySelectorAll('[role="tab"]'));
+      var idx = tabs.indexOf(document.activeElement);
+      if (idx === -1 || !tabs.length) return;
+      var nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        tabs[nextIdx].focus();
+        tabs[nextIdx].click();
+      }
+    });
+  }
+
+  async function loadTab(tab) {
+    activeTab = tab;
+    setStatus("");
+    document.querySelectorAll("#dash-tabs button").forEach(function (b) {
+      var active = b.getAttribute("data-tab") === tab;
+      b.classList.toggle("btn-outline", !active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    dashView.setAttribute("aria-labelledby", "dash-tab-" + tab);
+    dashView.innerHTML = "<p class=\\"muted\\">Loading " + esc(tab) + "...</p>";
+    try {
+      if (tab === "overview") {
+        var o = await api("/api/dashboard/overview");
+        dashView.innerHTML = "<h2>Overview</h2><div class=\\"grid\\">" +
+          "<div class=\\"card\\"><strong>Subscribers</strong><p>" + esc(o.subscribers.active) + " active / " + esc(o.subscribers.pending) + " pending</p></div>" +
+          "<div class=\\"card\\"><strong>Newsletters</strong><p>" + esc(o.newsletters.queued) + " queued / " + esc(o.newsletters.sent) + " sent</p></div>" +
+          "<div class=\\"card\\"><strong>Social Queue</strong><p>" + esc(o.social.queued) + " queued / " + esc(o.social.posted) + " posted / " + esc(o.social.failed) + " failed</p></div>" +
+          "<div class=\\"card\\"><strong>Open Replies</strong><p>" + esc(o.replies.open) + " awaiting review</p></div>" +
+          "</div>" +
+          "<div style=\\"margin-top:1.25rem;\\">" +
+          "<button id=\\"dry-run-btn\\" class=\\"btn\\" type=\\"button\\">Run Scheduler Dry-Run</button>" +
+          "<div id=\\"dry-run-out\\" style=\\"margin-top:0.75rem;\\"></div>" +
+          "</div>";
+      } else if (tab === "posts") {
+        var pRes = await api("/api/dashboard/posts");
+        cachedPosts = pRes.items || [];
+        dashView.innerHTML = "<h2>Blog Posts</h2>" +
+          "<form id=\\"post-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
+          "<h3>Compose / Edit Post</h3>" +
+          "<div style=\\"display:grid;gap:0.6rem;\\">" +
+          "<input name=\\"title\\" id=\\"post-title\\" aria-label=\\"Post title\\" placeholder=\\"Post title\\" required style=\\"padding:0.45rem;\\">" +
+          "<div class=\\"dash-grid-2\\">" +
+          "<input name=\\"id\\" id=\\"post-id\\" aria-label=\\"Post slug or ID\\" placeholder=\\"Slug / ID (auto if blank)\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"category\\" id=\\"post-category\\" aria-label=\\"Post category\\" placeholder=\\"Category (e.g. Craft)\\" style=\\"padding:0.45rem;\\">" +
+          "</div>" +
+          "<input name=\\"dek\\" id=\\"post-dek\\" aria-label=\\"Post dek or subtitle\\" placeholder=\\"Dek / subtitle\\" style=\\"padding:0.45rem;\\">" +
+          "<textarea name=\\"body_md\\" id=\\"post-body-md\\" aria-label=\\"Post Markdown body\\" rows=\\"6\\" placeholder=\\"Markdown body...\\" style=\\"padding:0.45rem;\\"></textarea>" +
+          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;\\">" +
+          "<label class=\\"muted\\" for=\\"post-publish-at\\">publish_at (UTC) <input name=\\"publish_at\\" id=\\"post-publish-at\\" value=\\"" + esc(utcNowIso()) + "\\" style=\\"padding:0.4rem;\\"></label>" +
+          "<button type=\\"button\\" id=\\"post-now-btn\\" class=\\"btn btn-sm btn-outline\\">Now (UTC)</button>" +
+          "<select name=\\"status\\" id=\\"post-status\\" aria-label=\\"Post status\\" style=\\"padding:0.4rem;\\"><option value=\\"published\\">published</option><option value=\\"draft\\">draft</option></select>" +
+          "<label class=\\"muted\\"><input type=\\"checkbox\\" name=\\"featured\\" id=\\"post-featured\\"> Featured</label>" +
+          "</div>" +
+          "<div><button class=\\"btn\\" type=\\"submit\\">Save Post</button> <button type=\\"button\\" id=\\"post-reset-btn\\" class=\\"btn btn-outline\\">Clear</button></div>" +
+          "</div></form>" +
+          (cachedPosts.map(function (it) {
+            return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\">" +
+              "<strong>" + esc(it.title) + "</strong> <span class=\\"badge\\">" + esc(it.status) + "</span>" +
+              "<div class=\\"muted\\">/blog/" + esc(it.id) + " &middot; " + esc(it.publish_at) + (it.read_time ? " &middot; " + esc(it.read_time) : "") + "</div>" +
+              "<div style=\\"margin-top:0.5rem;display:flex;gap:0.4rem;\\">" +
+              "<button class=\\"btn btn-sm btn-outline\\" data-edit-post=\\"" + esc(it.id) + "\\" type=\\"button\\">Edit</button>" +
+              "<button class=\\"btn btn-sm btn-outline\\" data-delete-post=\\"" + esc(it.id) + "\\" type=\\"button\\">Delete</button>" +
+              "</div></div>";
+          }).join("") || "<p class=\\"muted\\">No posts yet.</p>");
+      } else if (tab === "newsletters") {
+        var n = await api("/api/dashboard/newsletters");
+        dashView.innerHTML = "<h2>Newsletters</h2>" +
+          "<form id=\\"newsletter-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
+          "<h3>Compose / Schedule Newsletter</h3>" +
+          "<div style=\\"display:grid;gap:0.6rem;\\">" +
+          "<input name=\\"subject\\" aria-label=\\"Newsletter subject line\\" placeholder=\\"Subject line\\" required style=\\"padding:0.45rem;\\">" +
+          "<div class=\\"dash-grid-2\\">" +
+          "<input name=\\"id\\" aria-label=\\"Newsletter issue ID\\" placeholder=\\"Issue ID (optional)\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"preheader\\" aria-label=\\"Newsletter preheader\\" placeholder=\\"Preheader\\" style=\\"padding:0.45rem;\\">" +
+          "</div>" +
+          "<textarea name=\\"body_md\\" aria-label=\\"Newsletter Markdown body\\" rows=\\"6\\" placeholder=\\"Markdown body ({{unsubscribe_url}} supported)...\\" style=\\"padding:0.45rem;\\"></textarea>" +
+          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;\\">" +
+          "<label class=\\"muted\\">send_at (UTC) <input name=\\"send_at\\" value=\\"" + esc(utcNowIso()) + "\\" style=\\"padding:0.4rem;\\"></label>" +
+          "<select name=\\"status\\" aria-label=\\"Newsletter status\\" style=\\"padding:0.4rem;\\"><option value=\\"queued\\">queued</option><option value=\\"draft\\">draft</option></select>" +
+          "<button class=\\"btn\\" type=\\"submit\\">Save Newsletter</button>" +
+          "</div></div></form>" +
+          ((n.items || []).map(function (it) {
+            return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\">" +
+              "<strong>" + esc(it.subject) + "</strong> <span class=\\"badge\\">" + esc(it.status) + "</span>" +
+              "<div class=\\"muted\\">" + esc(it.id) + " &middot; " + esc(it.send_at) + "</div>" +
+              "<div style=\\"display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;align-items:center;\\">" +
+              "<input type=\\"email\\" aria-label=\\"Test send email for " + esc(it.subject) + "\\" autocomplete=\\"email\\" data-test-email-for=\\"" + esc(it.id) + "\\" placeholder=\\"test@example.com\\" style=\\"padding:0.3rem 0.5rem;\\">" +
+              "<button class=\\"btn btn-sm\\" data-test-send-id=\\"" + esc(it.id) + "\\" type=\\"button\\">Test Send</button>" +
+              "</div></div>";
+          }).join("") || "<p class=\\"muted\\">No newsletters.</p>");
+      } else if (tab === "social") {
+        var s = await api("/api/dashboard/social");
+        dashView.innerHTML = "<h2>Social Queue</h2>" +
+          "<form id=\\"social-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
+          "<h3>Queue Social Post</h3>" +
+          "<div style=\\"display:grid;gap:0.6rem;\\">" +
+          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;\\">" +
+          "<select name=\\"platform\\" id=\\"social-platform\\" aria-label=\\"Social platform\\" style=\\"padding:0.45rem;\\">" +
+          "<option value=\\"bluesky\\">bluesky (300)</option>" +
+          "<option value=\\"x\\">x (280)</option>" +
+          "<option value=\\"threads\\">threads (500)</option>" +
+          "<option value=\\"facebook\\">facebook (2000)</option>" +
+          "<option value=\\"instagram\\">instagram (2200)</option>" +
+          "</select>" +
+          "<span id=\\"social-counter\\" class=\\"muted\\" aria-live=\\"polite\\">0 / 300 characters</span>" +
+          "</div>" +
+          "<textarea name=\\"body\\" id=\\"social-body\\" aria-label=\\"Social post copy\\" rows=\\"3\\" placeholder=\\"Post copy (checked live against spoiler guard)...\\" required style=\\"padding:0.45rem;\\"></textarea>" +
+          "<div class=\\"dash-grid-3\\">" +
+          "<input name=\\"link_url\\" aria-label=\\"Optional link URL\\" placeholder=\\"link_url (optional)\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"media_url\\" aria-label=\\"Optional media URL\\" placeholder=\\"media_url (optional)\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"post_at\\" aria-label=\\"Scheduled publish timestamp UTC\\" value=\\"" + esc(utcNowIso()) + "\\" placeholder=\\"post_at UTC\\" style=\\"padding:0.45rem;\\">" +
+          "</div>" +
+          "<div><button class=\\"btn\\" type=\\"submit\\">Queue Post</button></div>" +
+          "<p id=\\"social-form-error\\" class=\\"muted\\" role=\\"alert\\" style=\\"color:var(--danger);margin:0;\\"></p>" +
+          "</div></form>" +
+          ((s.items || []).map(function (it) {
+            return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\">" +
+              "<div class=\\"muted\\">" + esc(it.platform) + " &middot; " + esc(it.status) + " &middot; " + esc(it.post_at) + "</div>" +
+              "<p>" + esc(it.body) + "</p>" +
+              (it.error ? "<p class=\\"muted\\" style=\\"color:var(--danger);\\">" + esc(it.error) + "</p>" : "") +
+              "<div style=\\"display:flex;gap:0.4rem;\\">" +
+              "<button class=\\"btn btn-sm\\" data-social-id=\\"" + esc(it.id) + "\\" data-status=\\"queued\\" type=\\"button\\">Queue</button>" +
+              "<button class=\\"btn btn-sm btn-outline\\" data-social-id=\\"" + esc(it.id) + "\\" data-status=\\"dismissed\\" type=\\"button\\">Dismiss</button>" +
+              "</div></div>";
+          }).join("") || "<p class=\\"muted\\">No social posts.</p>");
+        updateSocialCounter();
+      } else if (tab === "replies") {
+        var rp = await api("/api/dashboard/replies");
+        dashView.innerHTML = "<h2>Replies</h2>" + ((rp.items || []).map(function (it) {
+          return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\"><div class=\\"muted\\">" + esc(it.author_handle) + " &middot; " + esc(it.status) + "</div><p>" + esc(it.text) + "</p>" +
+            "<button class=\\"btn btn-sm\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"approve\\" type=\\"button\\">Approve</button> " +
+            "<button class=\\"btn btn-sm btn-outline\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"skip\\" type=\\"button\\">Skip</button> " +
+            "<button class=\\"btn btn-sm btn-outline\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"hold\\" type=\\"button\\">Hold</button></div>";
+        }).join("") || "<p class=\\"muted\\">No replies.</p>");
+      } else if (tab === "subscribers") {
+        var sb = await api("/api/dashboard/subscribers");
+        dashView.innerHTML = "<h2>Subscribers</h2>" + ((sb.items || []).map(function (it) {
+          return "<div class=\\"muted\\" style=\\"padding:0.35rem 0;border-bottom:1px solid var(--rule);\\">" + esc(it.email) + " &middot; <span class=\\"badge\\">" + esc(it.status) + "</span></div>";
+        }).join("") || "<p class=\\"muted\\">No subscribers.</p>");
+      } else if (tab === "announcements") {
+        var an = await api("/api/dashboard/announcements");
+        dashView.innerHTML = "<h2>Announcements</h2>" +
+          "<form id=\\"ann-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
+          "<h3>New Announcement</h3>" +
+          "<div style=\\"display:grid;gap:0.6rem;\\">" +
+          "<div class=\\"dash-grid-ann-top\\">" +
+          "<input name=\\"eyebrow\\" aria-label=\\"Announcement eyebrow\\" placeholder=\\"Eyebrow (e.g. New Release)\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"title\\" aria-label=\\"Announcement title\\" placeholder=\\"Title\\" required style=\\"padding:0.45rem;\\">" +
+          "</div>" +
+          "<input name=\\"body\\" aria-label=\\"Announcement message body\\" placeholder=\\"Short message body\\" style=\\"padding:0.45rem;\\">" +
+          "<div class=\\"dash-grid-ann-cta\\">" +
+          "<input name=\\"cta_label\\" aria-label=\\"Call to action label\\" placeholder=\\"CTA label\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"cta_url\\" aria-label=\\"Call to action URL\\" placeholder=\\"CTA URL\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"priority\\" aria-label=\\"Announcement priority\\" type=\\"number\\" value=\\"10\\" style=\\"padding:0.45rem;\\">" +
+          "</div>" +
+          "<label class=\\"muted\\"><input type=\\"checkbox\\" name=\\"is_active\\" checked> Active</label>" +
+          "<div><button class=\\"btn\\" type=\\"submit\\">Save Announcement</button></div>" +
+          "</div></form>" +
+          ((an.items || []).map(function (it) {
+            return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\">" +
+              "<strong>" + esc(it.title) + "</strong> <span class=\\"badge\\">" + (it.is_active ? "active" : "inactive") + "</span>" +
+              "<div class=\\"muted\\">priority " + esc(it.priority) + " &middot; starts " + esc(it.starts_at) + "</div>" +
+              "<div style=\\"margin-top:0.5rem;display:flex;gap:0.4rem;\\">" +
+              "<button class=\\"btn btn-sm btn-outline\\" data-toggle-ann=\\"" + esc(it.id) + "\\" data-next-active=\\"" + (it.is_active ? "0" : "1") + "\\" type=\\"button\\">" + (it.is_active ? "Deactivate" : "Activate") + "</button>" +
+              "<button class=\\"btn btn-sm btn-outline\\" data-delete-ann=\\"" + esc(it.id) + "\\" type=\\"button\\">Delete</button>" +
+              "</div></div>";
+          }).join("") || "<p class=\\"muted\\">No announcements.</p>");
+      } else if (tab === "media") {
+        dashView.innerHTML = "<h2>Media Upload (R2)</h2>" +
+          "<form id=\\"media-form\\" style=\\"display:grid;gap:0.65rem;max-width:480px;\\">" +
+          "<input name=\\"key\\" id=\\"media-key\\" aria-label=\\"R2 object key\\" placeholder=\\"R2 key (e.g. covers/book-1.png)\\" required style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"content_type\\" id=\\"media-ct\\" aria-label=\\"MIME content type\\" placeholder=\\"Content-Type (e.g. image/png)\\" style=\\"padding:0.45rem;\\">" +
+          "<input type=\\"file\\" id=\\"media-file\\" aria-label=\\"Choose media file to upload\\" required style=\\"padding:0.35rem;\\">" +
+          "<button class=\\"btn\\" type=\\"submit\\">Upload to R2</button>" +
+          "</form>" +
+          "<p id=\\"media-result\\" class=\\"muted\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin-top:0.75rem;\\"></p>";
+      } else if (tab === "settings") {
+        var st = await api("/api/dashboard/settings");
+        dashView.innerHTML = "<h2>Encrypted Credentials & Settings</h2>" +
+          "<form id=\\"settings-form\\">" +
+          (st.keys || []).map(function (k) {
+            var sid = "setting-" + String(k.key || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+            return "<div style=\\"margin-bottom:0.65rem;\\"><label class=\\"muted\\" for=\\"" + esc(sid) + "\\">" + esc(k.key) + (k.hint ? " (saved: " + esc(k.hint) + ")" : "") + "</label><br><input id=\\"" + esc(sid) + "\\" type=\\"" + (k.secret ? "password" : "text") + "\\" name=\\"" + esc(k.key) + "\\" placeholder=\\"Leave blank to keep\\" style=\\"width:100%;padding:0.45rem;\\"></div>";
+          }).join("") +
+          "<button class=\\"btn\\" type=\\"submit\\">Save Settings</button></form>";
+      }
+    } catch (e) {
+      if (e.message !== "Unauthorized") dashView.innerHTML = "<p class=\\"muted\\" role=\\"alert\\" style=\\"color:var(--danger);\\">Error: " + esc(e.message) + "</p>";
+    }
+  }
+
+  document.getElementById("login-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var pw = document.getElementById("admin-password").value;
+    var err = document.getElementById("login-error");
+    err.textContent = "";
+    var r = await fetch("/api/dashboard/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password: pw })
+    });
+    var j = await r.json();
+    if (!r.ok) {
+      err.textContent = j.error || "Invalid credentials";
+      return;
+    }
+    loginPanel.style.display = "none";
+    appPanel.style.display = "";
+    logoutBtn.style.display = "";
+    loadTab("overview");
+  });
+
+  logoutBtn.addEventListener("click", async function () {
+    await fetch("/api/dashboard/logout", { method: "POST" });
+    loginPanel.style.display = "";
+    appPanel.style.display = "none";
+    logoutBtn.style.display = "none";
+  });
+
+  document.getElementById("dash-tabs").addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-tab]");
+    if (btn) loadTab(btn.getAttribute("data-tab"));
+  });
+
+  dashView.addEventListener("input", function (e) {
+    if (e.target && (e.target.id === "social-body" || e.target.id === "social-platform")) {
+      updateSocialCounter();
+    }
+  });
+  dashView.addEventListener("change", function (e) {
+    if (e.target && e.target.id === "social-platform") {
+      updateSocialCounter();
+    }
+    if (e.target && e.target.id === "media-file" && e.target.files && e.target.files[0]) {
+      var f = e.target.files[0];
+      var ctEl = document.getElementById("media-ct");
+      var keyEl = document.getElementById("media-key");
+      if (ctEl && !ctEl.value && f.type) ctEl.value = f.type;
+      if (keyEl && !keyEl.value && f.name) keyEl.value = "uploads/" + f.name;
+    }
+  });
+
+  dashView.addEventListener("click", async function (e) {
+    try {
+      if (e.target && e.target.id === "dry-run-btn") {
+        var dr = await api("/api/dashboard/scheduler/dry-run", { method: "POST" });
+        var out = document.getElementById("dry-run-out");
+        if (out) {
+          out.innerHTML = "<pre style=\\"overflow:auto;padding:0.75rem;border:1px solid var(--rule);border-radius:4px;font-size:0.82rem;\\">" + esc(JSON.stringify(dr, null, 2)) + "</pre>";
+        }
+        return;
+      }
+      if (e.target && e.target.id === "post-now-btn") {
+        var pubInput = document.getElementById("post-publish-at");
+        if (pubInput) pubInput.value = utcNowIso();
+        return;
+      }
+      if (e.target && e.target.id === "post-reset-btn") {
+        var pf = document.getElementById("post-form");
+        if (pf) pf.reset();
+        var pid = document.getElementById("post-id");
+        if (pid) pid.value = "";
+        return;
+      }
+      var editPostBtn = e.target.closest("button[data-edit-post]");
+      if (editPostBtn) {
+        var pid = editPostBtn.getAttribute("data-edit-post");
+        var post = cachedPosts.find(function (p) { return p.id === pid; });
+        if (post) {
+          document.getElementById("post-id").value = post.id || "";
+          document.getElementById("post-title").value = post.title || "";
+          document.getElementById("post-category").value = post.category || "";
+          document.getElementById("post-dek").value = post.dek || "";
+          document.getElementById("post-publish-at").value = post.publish_at || utcNowIso();
+          document.getElementById("post-status").value = post.status || "published";
+          document.getElementById("post-featured").checked = Boolean(post.featured);
+        }
+        return;
+      }
+      var delPostBtn = e.target.closest("button[data-delete-post]");
+      if (delPostBtn) {
+        await api("/api/dashboard/posts/" + encodeURIComponent(delPostBtn.getAttribute("data-delete-post")), { method: "DELETE" });
+        await loadTab("posts");
+        setStatus("Post deleted.");
+        return;
+      }
+      var testBtn = e.target.closest("button[data-test-send-id]");
+      if (testBtn) {
+        var nid = testBtn.getAttribute("data-test-send-id");
+        var emailIn = dashView.querySelector("input[data-test-email-for=\\"" + nid + "\\"]");
+        var toEmail = emailIn ? emailIn.value.trim() : "";
+        var res = await api("/api/dashboard/newsletters/" + encodeURIComponent(nid) + "/test-send", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ to: toEmail })
+        });
+        setStatus("Test email sent to " + (res.to || toEmail));
+        return;
+      }
+      var sbtn = e.target.closest("button[data-social-id]");
+      if (sbtn) {
+        await api("/api/dashboard/social/" + encodeURIComponent(sbtn.getAttribute("data-social-id")), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ status: sbtn.getAttribute("data-status") })
+        });
+        await loadTab("social");
+        return;
+      }
+      var rbtn = e.target.closest("button[data-reply-id]");
+      if (rbtn) {
+        await api("/api/dashboard/replies/" + encodeURIComponent(rbtn.getAttribute("data-reply-id")), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: rbtn.getAttribute("data-action") })
+        });
+        await loadTab("replies");
+        return;
+      }
+      var togAnn = e.target.closest("button[data-toggle-ann]");
+      if (togAnn) {
+        await api("/api/dashboard/announcements", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id: togAnn.getAttribute("data-toggle-ann"),
+            is_active: togAnn.getAttribute("data-next-active") === "1"
+          })
+        });
+        await loadTab("announcements");
+        return;
+      }
+      var delAnn = e.target.closest("button[data-delete-ann]");
+      if (delAnn) {
+        await api("/api/dashboard/announcements/" + encodeURIComponent(delAnn.getAttribute("data-delete-ann")), { method: "DELETE" });
+        await loadTab("announcements");
+      }
+    } catch (err) {
+      if (err.message !== "Unauthorized") setStatus(err.message, true);
+    }
+  });
+
+  dashView.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    try {
+      if (e.target && e.target.id === "post-form") {
+        var fd = new FormData(e.target);
+        var idVal = String(fd.get("id") || "").trim();
+        var payload = {
+          title: String(fd.get("title") || "").trim(),
+          category: String(fd.get("category") || "").trim() || null,
+          dek: String(fd.get("dek") || "").trim() || null,
+          body_md: String(fd.get("body_md") || ""),
+          publish_at: String(fd.get("publish_at") || "").trim() || utcNowIso(),
+          status: String(fd.get("status") || "published"),
+          featured: Boolean(fd.get("featured"))
+        };
+        if (idVal) payload.id = idVal;
+        await api("/api/dashboard/posts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        await loadTab("posts");
+        setStatus("Post saved.");
+      } else if (e.target && e.target.id === "newsletter-form") {
+        var fdN = new FormData(e.target);
+        var payloadN = {
+          subject: String(fdN.get("subject") || "").trim(),
+          preheader: String(fdN.get("preheader") || "").trim() || null,
+          body_md: String(fdN.get("body_md") || ""),
+          send_at: String(fdN.get("send_at") || "").trim() || utcNowIso(),
+          status: String(fdN.get("status") || "queued")
+        };
+        var nId = String(fdN.get("id") || "").trim();
+        if (nId) payloadN.id = nId;
+        await api("/api/dashboard/newsletters", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payloadN)
+        });
+        await loadTab("newsletters");
+        setStatus("Newsletter saved.");
+      } else if (e.target && e.target.id === "social-form") {
+        var errEl = document.getElementById("social-form-error");
+        if (errEl) errEl.textContent = "";
+        var fdS = new FormData(e.target);
+        try {
+          await api("/api/dashboard/social", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              platform: fdS.get("platform"),
+              body: fdS.get("body"),
+              link_url: String(fdS.get("link_url") || "").trim() || null,
+              media_url: String(fdS.get("media_url") || "").trim() || null,
+              post_at: String(fdS.get("post_at") || "").trim() || utcNowIso()
+            })
+          });
+          await loadTab("social");
+          setStatus("Social post queued.");
+        } catch (sErr) {
+          if (errEl) errEl.textContent = sErr.message;
+          else setStatus(sErr.message, true);
+        }
+      } else if (e.target && e.target.id === "ann-form") {
+        var fdA = new FormData(e.target);
+        await api("/api/dashboard/announcements", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            eyebrow: String(fdA.get("eyebrow") || "").trim() || null,
+            title: String(fdA.get("title") || "").trim(),
+            body: String(fdA.get("body") || "").trim() || null,
+            cta_label: String(fdA.get("cta_label") || "").trim() || null,
+            cta_url: String(fdA.get("cta_url") || "").trim() || null,
+            priority: Number(fdA.get("priority") || 10),
+            is_active: Boolean(fdA.get("is_active"))
+          })
+        });
+        await loadTab("announcements");
+        setStatus("Announcement saved.");
+      } else if (e.target && e.target.id === "media-form") {
+        var fileInput = document.getElementById("media-file");
+        var file = fileInput && fileInput.files && fileInput.files[0];
+        if (!file) return;
+        var buf = await file.arrayBuffer();
+        var bytes = new Uint8Array(buf);
+        var bin = "";
+        for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        var resM = await api("/api/dashboard/media", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            key: document.getElementById("media-key").value.trim(),
+            content_type: document.getElementById("media-ct").value.trim() || file.type || "application/octet-stream",
+            data_base64: btoa(bin)
+          })
+        });
+        var mr = document.getElementById("media-result");
+        if (mr) mr.textContent = "Uploaded: " + resM.url;
+        setStatus("Media uploaded: " + resM.url);
+      } else if (e.target && e.target.id === "settings-form") {
+        var fdSt = new FormData(e.target);
+        var values = {};
+        fdSt.forEach(function (v, k) { if (String(v).trim()) values[k] = String(v).trim(); });
+        await api("/api/dashboard/settings", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ values: values })
+        });
+        await loadTab("settings");
+        setStatus("Settings saved.");
+      }
+    } catch (err) {
+      if (err.message !== "Unauthorized") setStatus(err.message, true);
+    }
+  });
+
+  if (root.getAttribute("data-authenticated") === "true") {
+    loadTab("overview");
+  }
+})();
+</script>`;
+
+  return renderLayout({ config, title: "Dashboard", content, canonicalPath: "/dashboard", noindex: true });
+}

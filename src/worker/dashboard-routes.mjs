@@ -1,0 +1,918 @@
+import { encryptValue, hmacSign, hmacVerify } from "../lib/crypto.mjs";
+import { renderMarkdown, estimateReadTime } from "../lib/markdown.mjs";
+import { PLATFORM_LIMITS } from "../lib/tokens.mjs";
+import { renderDashboardHtml } from "./templates.mjs";
+import { loadConfig, isDemoMode } from "./public-routes.mjs";
+import {
+  loadSettings,
+  loadActiveSpoilerRules,
+  checkDispatchSpoilers,
+  sendConfiguredEmail,
+} from "./platforms.mjs";
+
+const SECRET_KEYS = [
+  "ses_access_key_id",
+  "ses_secret_access_key",
+  "resend_api_key",
+  "bluesky_handle",
+  "bluesky_app_password",
+  "x_api_key",
+  "x_api_secret",
+  "x_access_token",
+  "x_access_secret",
+  "meta_page_id",
+  "meta_access_token",
+  "meta_app_secret",
+  "ig_user_id",
+  "threads_user_id",
+  "threads_access_token",
+];
+
+const PLAIN_SETTING_KEYS = [
+  "email_provider",
+  "from_email",
+  "from_name",
+  "reply_to",
+  "ses_region",
+  "meta_app_id",
+];
+
+const SUPPORTED_PLATFORMS = new Set(["bluesky", "x", "instagram", "facebook", "threads"]);
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+}
+
+function getSessionSecret(env) {
+  return env?.SESSION_SECRET || env?.ADMIN_PASSWORD || "dev-secret";
+}
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function maskHint(val) {
+  const s = String(val || "");
+  if (!s) return "";
+  if (s.length <= 4) return "••••";
+  return `••••${s.slice(-4)}`;
+}
+
+function timingSafeEqualStr(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i += 1) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function randomId(prefix = "id") {
+  const arr = new Uint8Array(8);
+  crypto.getRandomValues(arr);
+  return `${prefix}_${Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function slugify(str) {
+  return String(str || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function decodeBase64ToBytes(raw) {
+  const cleaned = String(raw || "").replace(/^data:[^;]+;base64,/, "").trim();
+  if (!cleaned) return null;
+  try {
+    const bin = atob(cleaned);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function authenticate(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (auth.startsWith("Bearer ") && env?.ADMIN_TOKEN) {
+    const token = auth.slice(7).trim();
+    if (timingSafeEqualStr(token, env.ADMIN_TOKEN)) {
+      return { ok: true, via: "bearer", token: null };
+    }
+  }
+
+  const cookies = parseCookies(request.headers.get("cookie") || "");
+  const sessionToken = cookies.pp_session;
+  if (!sessionToken) return { ok: false };
+
+  const verified = await hmacVerify(getSessionSecret(env), sessionToken);
+  if (!verified) return { ok: false };
+
+  let payloadObj = null;
+  if (typeof verified === "string") {
+    try {
+      payloadObj = JSON.parse(verified);
+    } catch {
+      payloadObj = null;
+    }
+  } else if (typeof verified === "object") {
+    if (verified.valid === false) return { ok: false };
+    if (typeof verified.payload === "string") {
+      try {
+        payloadObj = JSON.parse(verified.payload);
+      } catch {
+        payloadObj = null;
+      }
+    } else {
+      payloadObj = verified;
+    }
+  }
+
+  const nowMs = Date.now();
+  if (payloadObj?.exp && Number(payloadObj.exp) < nowMs) {
+    return { ok: false };
+  }
+
+  if (env?.DB) {
+    const row = await env.DB.prepare("SELECT * FROM admin_sessions WHERE token = ?")
+      .bind(sessionToken)
+      .first();
+    if (!row) return { ok: false };
+    if (Date.parse(row.expires_at) < nowMs) return { ok: false };
+  }
+
+  return { ok: true, via: "cookie", token: sessionToken };
+}
+
+async function parseJsonBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return {};
+  }
+}
+
+export async function handleDashboardRequest(request, env, ctx) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+  const nowIso = new Date().toISOString();
+
+  if (method === "GET" && path === "/dashboard") {
+    const auth = await authenticate(request, env);
+    const config = await loadConfig(env, request.url);
+    return new Response(
+      renderDashboardHtml({
+        config,
+        siteUrl: config.site_url,
+        authenticated: auth.ok,
+      }),
+      {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      },
+    );
+  }
+
+  if (method === "POST" && path === "/api/dashboard/login") {
+    const body = await parseJsonBody(request);
+    const password = String(body.password || "");
+    const expected = env?.ADMIN_PASSWORD;
+    if (!expected || !timingSafeEqualStr(password, expected)) {
+      return jsonResponse({ ok: false, error: "Invalid password" }, 401);
+    }
+
+    const expMs = Date.now() + 24 * 60 * 60 * 1000;
+    const expiresAt = new Date(expMs).toISOString();
+    const payload = JSON.stringify({
+      sid: randomId("sess"),
+      exp: expMs,
+    });
+    const signedToken = await hmacSign(getSessionSecret(env), payload);
+
+    if (env?.DB) {
+      await env.DB.prepare(
+        "INSERT INTO admin_sessions (token, created_at, expires_at) VALUES (?, ?, ?)",
+      )
+        .bind(signedToken, nowIso, expiresAt)
+        .run();
+    }
+
+    const secureFlag = url.protocol === "https:" ? "; Secure" : "";
+    return jsonResponse(
+      { ok: true, expires_at: expiresAt },
+      200,
+      {
+        "set-cookie": `pp_session=${encodeURIComponent(signedToken)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${secureFlag}`,
+      },
+    );
+  }
+
+  if (method === "POST" && path === "/api/dashboard/logout") {
+    const cookies = parseCookies(request.headers.get("cookie") || "");
+    if (cookies.pp_session && env?.DB) {
+      await env.DB.prepare("DELETE FROM admin_sessions WHERE token = ?")
+        .bind(cookies.pp_session)
+        .run();
+    }
+    return jsonResponse(
+      { ok: true },
+      200,
+      {
+        "set-cookie": "pp_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+      },
+    );
+  }
+
+  if (!path.startsWith("/api/dashboard")) {
+    return null;
+  }
+
+  const auth = await authenticate(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
+  }
+
+  if (
+    isDemoMode(env) &&
+    method !== "GET" &&
+    method !== "HEAD" &&
+    path !== "/api/dashboard/scheduler/dry-run"
+  ) {
+    return jsonResponse(
+      {
+        ok: false,
+        demo: true,
+        error: "Read-only demo mode: modifications and external sends are disabled.",
+      },
+      403,
+    );
+  }
+
+  if (method === "GET" && path === "/api/dashboard/overview") {
+    const subRows = (await env.DB.prepare("SELECT status, COUNT(*) AS cnt FROM subscribers GROUP BY status").all())?.results || [];
+    const nlRows = (await env.DB.prepare("SELECT status, COUNT(*) AS cnt FROM newsletters GROUP BY status").all())?.results || [];
+    const socRows = (await env.DB.prepare("SELECT status, COUNT(*) AS cnt FROM social_posts GROUP BY status").all())?.results || [];
+    const repRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM social_replies WHERE status IN ('new', 'held')",
+    ).first();
+
+    const toMap = (rows) => {
+      const m = {};
+      for (const r of rows) m[r.status] = Number(r.cnt || 0);
+      return m;
+    };
+    const subM = toMap(subRows);
+    const nlM = toMap(nlRows);
+    const socM = toMap(socRows);
+
+    return jsonResponse({
+      subscribers: {
+        active: subM.active || 0,
+        pending: subM.pending || 0,
+        unsubscribed: subM.unsubscribed || 0,
+      },
+      newsletters: {
+        queued: (nlM.queued || 0) + (nlM.sending || 0),
+        sent: nlM.sent || 0,
+      },
+      social: {
+        queued: (socM.queued || 0) + (socM.processing || 0),
+        posted: socM.posted || 0,
+        failed: socM.failed || 0,
+      },
+      replies: {
+        open: Number(repRow?.cnt || 0),
+      },
+    });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/settings") {
+    const res = await env.DB.prepare("SELECT key, hint, updated_at FROM settings").all();
+    const savedMap = new Map();
+    for (const r of res?.results || []) {
+      savedMap.set(r.key, r);
+    }
+    const allKeys = [...SECRET_KEYS, ...PLAIN_SETTING_KEYS];
+    const keys = allKeys.map((k) => ({
+      key: k,
+      secret: SECRET_KEYS.includes(k),
+      configured: savedMap.has(k),
+      hint: savedMap.get(k)?.hint || "",
+      updated_at: savedMap.get(k)?.updated_at || null,
+    }));
+    return jsonResponse({ keys });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/settings") {
+    const body = await parseJsonBody(request);
+    const values = body?.values && typeof body.values === "object" ? body.values : body;
+    const encSecret = env?.SETTINGS_KEY || env?.SESSION_SECRET || env?.ADMIN_PASSWORD;
+    if (!encSecret) {
+      return jsonResponse({ ok: false, error: "SETTINGS_KEY is not configured" }, 500);
+    }
+
+    const updated = [];
+    for (const [key, rawVal] of Object.entries(values || {})) {
+      if (!SECRET_KEYS.includes(key) && !PLAIN_SETTING_KEYS.includes(key)) continue;
+      const valStr = String(rawVal ?? "").trim();
+      if (!valStr) continue;
+
+      const isSecret = SECRET_KEYS.includes(key);
+      const storedVal = isSecret ? await encryptValue(encSecret, valStr) : valStr;
+      const hint = isSecret ? maskHint(valStr) : valStr;
+
+      await env.DB.prepare(
+        `INSERT INTO settings (key, value, hint, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, hint = excluded.hint, updated_at = excluded.updated_at`,
+      )
+        .bind(key, storedVal, hint, nowIso)
+        .run();
+      updated.push(key);
+    }
+    return jsonResponse({ ok: true, updated });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/posts") {
+    const res = await env.DB.prepare(
+      "SELECT * FROM posts ORDER BY publish_at DESC, created_at DESC LIMIT 100",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/posts") {
+    const body = await parseJsonBody(request);
+    const title = String(body.title || "").trim();
+    if (!title) {
+      return jsonResponse({ ok: false, error: "Post title is required" }, 400);
+    }
+
+    const id = String(body.id || "").trim() || slugify(title) || randomId("post");
+    const mdRaw = body.body_md ?? body.body_markdown ?? body.markdown;
+    const bodyHtml = typeof mdRaw === "string" ? renderMarkdown(mdRaw) : String(body.body_html || "");
+    const readTime =
+      body.read_time ||
+      estimateReadTime(typeof mdRaw === "string" ? mdRaw : bodyHtml.replace(/<[^>]+>/g, " "));
+    const excerpt =
+      body.excerpt ??
+      (bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180) || null);
+    const publishAt = String(body.publish_at || nowIso).trim() || nowIso;
+    const status = body.status === "draft" ? "draft" : "published";
+    const featured = body.featured ? 1 : 0;
+    const tags = Array.isArray(body.tags) ? JSON.stringify(body.tags) : body.tags || null;
+
+    await env.DB.prepare(
+      `INSERT INTO posts
+       (id, title, dek, category, accent, excerpt, body_html, read_time, tags, hero_caption, hero_image, featured, publish_at, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         dek = excluded.dek,
+         category = excluded.category,
+         accent = excluded.accent,
+         excerpt = excluded.excerpt,
+         body_html = excluded.body_html,
+         read_time = excluded.read_time,
+         tags = excluded.tags,
+         hero_caption = excluded.hero_caption,
+         hero_image = excluded.hero_image,
+         featured = excluded.featured,
+         publish_at = excluded.publish_at,
+         status = excluded.status,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(
+        id,
+        title,
+        body.dek || null,
+        body.category || null,
+        body.accent || null,
+        excerpt,
+        bodyHtml,
+        readTime,
+        tags,
+        body.hero_caption || null,
+        body.hero_image || null,
+        featured,
+        publishAt,
+        status,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    const saved = await env.DB.prepare("SELECT * FROM posts WHERE id = ?").bind(id).first();
+    return jsonResponse({ ok: true, item: saved });
+  }
+
+  if (path.startsWith("/api/dashboard/posts/")) {
+    const id = decodeURIComponent(path.slice("/api/dashboard/posts/".length));
+    const existing = await env.DB.prepare("SELECT * FROM posts WHERE id = ?").bind(id).first();
+    if (!existing) {
+      return jsonResponse({ ok: false, error: "Post not found" }, 404);
+    }
+
+    if (method === "PUT") {
+      const body = await parseJsonBody(request);
+      const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title;
+      const mdRaw = body.body_md ?? body.body_markdown ?? body.markdown;
+      let bodyHtml = existing.body_html;
+      let readTime = existing.read_time;
+      if (typeof mdRaw === "string") {
+        bodyHtml = renderMarkdown(mdRaw);
+        readTime = body.read_time || estimateReadTime(mdRaw);
+      } else if (typeof body.body_html === "string") {
+        bodyHtml = body.body_html;
+        readTime = body.read_time || estimateReadTime(bodyHtml.replace(/<[^>]+>/g, " "));
+      } else if (body.read_time) {
+        readTime = body.read_time;
+      }
+
+      const tags =
+        body.tags !== undefined
+          ? Array.isArray(body.tags)
+            ? JSON.stringify(body.tags)
+            : body.tags
+          : existing.tags;
+
+      await env.DB.prepare(
+        `UPDATE posts
+         SET title = ?, dek = ?, category = ?, accent = ?, excerpt = ?, body_html = ?, read_time = ?,
+             tags = ?, hero_caption = ?, hero_image = ?, featured = ?, publish_at = ?, status = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+        .bind(
+          title,
+          body.dek !== undefined ? body.dek : existing.dek,
+          body.category !== undefined ? body.category : existing.category,
+          body.accent !== undefined ? body.accent : existing.accent,
+          body.excerpt !== undefined ? body.excerpt : existing.excerpt,
+          bodyHtml,
+          readTime,
+          tags,
+          body.hero_caption !== undefined ? body.hero_caption : existing.hero_caption,
+          body.hero_image !== undefined ? body.hero_image : existing.hero_image,
+          body.featured !== undefined ? (body.featured ? 1 : 0) : existing.featured,
+          body.publish_at !== undefined ? body.publish_at : existing.publish_at,
+          body.status === "draft" ? "draft" : body.status === "published" ? "published" : existing.status,
+          nowIso,
+          id,
+        )
+        .run();
+
+      const updated = await env.DB.prepare("SELECT * FROM posts WHERE id = ?").bind(id).first();
+      return jsonResponse({ ok: true, item: updated });
+    }
+
+    if (method === "DELETE") {
+      await env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(id).run();
+      return jsonResponse({ ok: true, deleted: id });
+    }
+  }
+
+  if (method === "GET" && path === "/api/dashboard/social") {
+    const res = await env.DB.prepare(
+      "SELECT * FROM social_posts ORDER BY post_at DESC LIMIT 100",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/social") {
+    const body = await parseJsonBody(request);
+    const platform = String(body.platform || "").trim().toLowerCase();
+    if (!SUPPORTED_PLATFORMS.has(platform)) {
+      return jsonResponse({ ok: false, error: `Unsupported platform: ${body.platform || ""}` }, 400);
+    }
+
+    const text = String(body.body || "").trim();
+    if (!text) {
+      return jsonResponse({ ok: false, error: "Social post body is required" }, 400);
+    }
+
+    const config = await loadConfig(env, request.url);
+    const limit = Number(config?.platforms?.limits?.[platform] || PLATFORM_LIMITS[platform] || 300);
+    if (text.length > limit) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: `Post exceeds ${platform} character limit (${text.length}/${limit})`,
+          length: text.length,
+          limit,
+        },
+        400,
+      );
+    }
+
+    const hits = await checkDispatchSpoilers(text, env);
+    if (hits.length > 0) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "Spoiler guard blocked this post.",
+          hits,
+        },
+        400,
+      );
+    }
+
+    const id = String(body.id || "").trim() || randomId("soc");
+    const postAt = String(body.post_at || nowIso).trim() || nowIso;
+    const status = body.status === "canceled" || body.status === "dismissed" ? body.status : "queued";
+
+    await env.DB.prepare(
+      `INSERT INTO social_posts
+       (id, platform, body, link_url, media_url, media_type, post_at, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        platform,
+        text,
+        body.link_url || null,
+        body.media_url || null,
+        body.media_type || null,
+        postAt,
+        status,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    const saved = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+    return jsonResponse({ ok: true, item: saved });
+  }
+
+  if (method === "POST" && path.startsWith("/api/dashboard/social/")) {
+    const id = decodeURIComponent(path.slice("/api/dashboard/social/".length));
+    const existing = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+    if (!existing) {
+      return jsonResponse({ ok: false, error: "Social post not found" }, 404);
+    }
+    const body = await parseJsonBody(request);
+    const allowedStatuses = new Set(["queued", "dismissed", "canceled"]);
+    const nextStatus =
+      body.status && allowedStatuses.has(body.status) ? body.status : existing.status;
+    const nextBody = typeof body.body === "string" ? body.body : existing.body;
+    const nextPostAt = typeof body.post_at === "string" ? body.post_at : existing.post_at;
+    const nextLinkUrl = typeof body.link_url === "string" ? body.link_url : existing.link_url;
+
+    if (nextStatus === "queued") {
+      const config = await loadConfig(env, request.url);
+      const limit = Number(
+        config?.platforms?.limits?.[existing.platform] || PLATFORM_LIMITS[existing.platform] || 300,
+      );
+      if (String(nextBody).length > limit) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: `Post exceeds ${existing.platform} character limit (${String(nextBody).length}/${limit})`,
+          },
+          400,
+        );
+      }
+      const hits = await checkDispatchSpoilers(nextBody, env);
+      if (hits.length > 0) {
+        return jsonResponse({ ok: false, error: "Spoiler guard blocked this post.", hits }, 400);
+      }
+    }
+
+    await env.DB.prepare(
+      `UPDATE social_posts
+       SET status = ?, body = ?, post_at = ?, link_url = ?, error = CASE WHEN ? = 'queued' THEN NULL ELSE error END, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(nextStatus, nextBody, nextPostAt, nextLinkUrl, nextStatus, nowIso, id)
+      .run();
+
+    const updated = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+    return jsonResponse({ ok: true, item: updated });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/newsletters") {
+    const res = await env.DB.prepare(
+      "SELECT id, subject, preheader, body_html, body_text, send_at, status, sent_at, created_at, updated_at FROM newsletters ORDER BY send_at DESC LIMIT 100",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/newsletters") {
+    const body = await parseJsonBody(request);
+    const subject = String(body.subject || "").trim();
+    if (!subject) {
+      return jsonResponse({ ok: false, error: "Newsletter subject is required" }, 400);
+    }
+    const id = String(body.id || "").trim() || randomId("nl");
+    const mdRaw = body.body_md ?? body.body_markdown ?? body.markdown;
+    const bodyHtml = typeof mdRaw === "string" ? renderMarkdown(mdRaw) : String(body.body_html || "");
+    const bodyText =
+      typeof body.body_text === "string"
+        ? body.body_text
+        : typeof mdRaw === "string"
+          ? mdRaw
+          : null;
+    const sendAt = String(body.send_at || nowIso).trim() || nowIso;
+    const allowedStatuses = new Set(["draft", "queued", "canceled", "dismissed"]);
+    const status = body.status && allowedStatuses.has(body.status) ? body.status : "queued";
+
+    await env.DB.prepare(
+      `INSERT INTO newsletters (id, subject, preheader, body_html, body_text, send_at, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         subject = excluded.subject,
+         preheader = excluded.preheader,
+         body_html = excluded.body_html,
+         body_text = excluded.body_text,
+         send_at = excluded.send_at,
+         status = excluded.status,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(
+        id,
+        subject,
+        body.preheader || null,
+        bodyHtml,
+        bodyText,
+        sendAt,
+        status,
+        nowIso,
+        nowIso,
+      )
+      .run();
+
+    const saved = await env.DB.prepare("SELECT * FROM newsletters WHERE id = ?").bind(id).first();
+    return jsonResponse({ ok: true, item: saved });
+  }
+
+  if (
+    method === "POST" &&
+    path.startsWith("/api/dashboard/newsletters/") &&
+    path.endsWith("/test-send")
+  ) {
+    const id = decodeURIComponent(
+      path.slice("/api/dashboard/newsletters/".length, -"/test-send".length),
+    );
+    const issue = await env.DB.prepare("SELECT * FROM newsletters WHERE id = ?").bind(id).first();
+    if (!issue) {
+      return jsonResponse({ ok: false, error: "Newsletter not found" }, 404);
+    }
+    const body = await parseJsonBody(request);
+    const to = String(body.to || "").trim();
+    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      return jsonResponse({ ok: false, error: "Valid 'to' email address is required" }, 400);
+    }
+
+    const settings = await loadSettings(env);
+    const config = await loadConfig(env, request.url);
+    try {
+      const sent = await sendConfiguredEmail(
+        {
+          to,
+          fromEmail: settings.from_email || config.email.from_email,
+          fromName: settings.from_name || config.email.from_name,
+          replyTo: settings.reply_to || config.email.reply_to,
+          subject: `[TEST] ${issue.subject}`,
+          html: issue.body_html,
+          text: issue.body_text || undefined,
+        },
+        settings,
+      );
+      return jsonResponse({ ok: true, to, messageId: sent?.messageId || null });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || "Test send failed" }, 500);
+    }
+  }
+
+  if (method === "GET" && path === "/api/dashboard/subscribers") {
+    const res = await env.DB.prepare(
+      "SELECT id, email, status, confirmed_at, created_at FROM subscribers ORDER BY created_at DESC LIMIT 200",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/replies") {
+    const res = await env.DB.prepare(
+      "SELECT * FROM social_replies ORDER BY received_at DESC LIMIT 100",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "POST" && (path === "/api/dashboard/replies" || path.startsWith("/api/dashboard/replies/"))) {
+    const body = await parseJsonBody(request);
+    const id = path.startsWith("/api/dashboard/replies/")
+      ? decodeURIComponent(path.slice("/api/dashboard/replies/".length))
+      : String(body.id || "");
+    if (!id) return jsonResponse({ ok: false, error: "Reply id required" }, 400);
+
+    const existing = await env.DB.prepare("SELECT * FROM social_replies WHERE id = ?").bind(id).first();
+    if (!existing) return jsonResponse({ ok: false, error: "Reply not found" }, 404);
+
+    const action = String(body.action || "").toLowerCase();
+    const statusMap = { approve: "approved", skip: "skipped", hold: "held" };
+    const nextStatus = statusMap[action] || (body.status ? String(body.status) : existing.status);
+    const replyText = typeof body.reply_text === "string" ? body.reply_text : existing.reply_text;
+    const note = typeof body.decision_note === "string" ? body.decision_note : existing.decision_note;
+
+    await env.DB.prepare(
+      `UPDATE social_replies
+       SET status = ?, reply_text = ?, decision_note = ?, decided_by = 'dashboard', decided_at = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(nextStatus, replyText, note, nowIso, nowIso, id)
+      .run();
+
+    const updated = await env.DB.prepare("SELECT * FROM social_replies WHERE id = ?").bind(id).first();
+    return jsonResponse({ ok: true, item: updated });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/announcements") {
+    const res = await env.DB.prepare(
+      "SELECT * FROM announcements ORDER BY priority ASC, starts_at DESC",
+    ).all();
+    return jsonResponse({ items: res?.results || [] });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/announcements") {
+    const body = await parseJsonBody(request);
+    const existing = body.id
+      ? await env.DB.prepare("SELECT * FROM announcements WHERE id = ?").bind(String(body.id)).first()
+      : null;
+
+    const title =
+      typeof body.title === "string" && body.title.trim()
+        ? body.title.trim()
+        : existing?.title || "";
+    if (!title) return jsonResponse({ ok: false, error: "Announcement title is required" }, 400);
+
+    const id = String(body.id || randomId("ann"));
+    const isActive =
+      body.is_active === undefined ? (existing ? existing.is_active : 1) : body.is_active ? 1 : 0;
+    const startsAt = body.starts_at || existing?.starts_at || nowIso;
+    const endsAt = body.ends_at !== undefined ? body.ends_at : existing?.ends_at || null;
+    const priority = Number.isFinite(Number(body.priority))
+      ? Number(body.priority)
+      : existing?.priority ?? 10;
+
+    await env.DB.prepare(
+      `INSERT INTO announcements (id, eyebrow, title, body, cta_label, cta_url, starts_at, ends_at, is_active, priority, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         eyebrow = excluded.eyebrow,
+         title = excluded.title,
+         body = excluded.body,
+         cta_label = excluded.cta_label,
+         cta_url = excluded.cta_url,
+         starts_at = excluded.starts_at,
+         ends_at = excluded.ends_at,
+         is_active = excluded.is_active,
+         priority = excluded.priority,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(
+        id,
+        body.eyebrow !== undefined ? body.eyebrow || null : existing?.eyebrow || null,
+        title,
+        body.body !== undefined ? body.body || null : existing?.body || null,
+        body.cta_label !== undefined ? body.cta_label || null : existing?.cta_label || null,
+        body.cta_url !== undefined ? body.cta_url || null : existing?.cta_url || null,
+        startsAt,
+        endsAt,
+        isActive,
+        priority,
+        existing?.created_at || nowIso,
+        nowIso,
+      )
+      .run();
+
+    const saved = await env.DB.prepare("SELECT * FROM announcements WHERE id = ?").bind(id).first();
+    return jsonResponse({ ok: true, item: saved });
+  }
+
+  if (method === "DELETE" && path.startsWith("/api/dashboard/announcements/")) {
+    const id = decodeURIComponent(path.slice("/api/dashboard/announcements/".length));
+    const existing = await env.DB.prepare("SELECT id FROM announcements WHERE id = ?").bind(id).first();
+    if (!existing) {
+      return jsonResponse({ ok: false, error: "Announcement not found" }, 404);
+    }
+    await env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(id).run();
+    return jsonResponse({ ok: true, deleted: id });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/media") {
+    const body = await parseJsonBody(request);
+    const key = String(body.key || "").replace(/^\/+/, "").trim();
+    if (!key || key.split("/").some((seg) => seg === ".." || seg === "")) {
+      return jsonResponse({ ok: false, error: "Valid media key is required" }, 400);
+    }
+    const bytes = decodeBase64ToBytes(body.data_base64);
+    if (!bytes || bytes.byteLength === 0) {
+      return jsonResponse({ ok: false, error: "Valid data_base64 payload is required" }, 400);
+    }
+    if (!env?.PUBLIC_MEDIA || typeof env.PUBLIC_MEDIA.put !== "function") {
+      return jsonResponse({ ok: false, error: "PUBLIC_MEDIA R2 bucket is not bound" }, 503);
+    }
+    const contentType = String(body.content_type || "application/octet-stream").trim();
+    await env.PUBLIC_MEDIA.put(key, bytes, {
+      httpMetadata: { contentType },
+    });
+    return jsonResponse({
+      ok: true,
+      url: `/media/${key}`,
+      key,
+      bytes: bytes.byteLength,
+    });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/scheduler/dry-run") {
+    const body = await parseJsonBody(request);
+    const targetIso = String(body?.now || nowIso);
+
+    const activeRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM subscribers WHERE status = 'active'",
+    ).first();
+    const activeSubscribers = Number(activeRow?.cnt || 0);
+
+    const dueNewsletters =
+      (
+        await env.DB.prepare(
+          `SELECT id, subject, send_at, status FROM newsletters
+           WHERE status IN ('queued', 'sending') AND send_at <= ?
+           ORDER BY send_at ASC`,
+        )
+          .bind(targetIso)
+          .all()
+      )?.results || [];
+
+    const dueSocialPosts =
+      (
+        await env.DB.prepare(
+          `SELECT id, platform, body, post_at, status FROM social_posts
+           WHERE status IN ('queued', 'processing')
+             AND post_at <= ?
+             AND (next_retry_at IS NULL OR next_retry_at <= ?)
+           ORDER BY post_at ASC`,
+        )
+          .bind(targetIso, targetIso)
+          .all()
+      )?.results || [];
+
+    const spoilerRules = await loadActiveSpoilerRules(env);
+    const spoilerHits = [];
+    for (const row of dueSocialPosts) {
+      const hits = await checkDispatchSpoilers(row.body, env, spoilerRules);
+      if (hits.length > 0) {
+        spoilerHits.push({ kind: "social", id: row.id, platform: row.platform, hits });
+      }
+    }
+
+    const dueNlRows =
+      (
+        await env.DB.prepare(
+          `SELECT id, subject, body_html, body_text FROM newsletters
+           WHERE status IN ('queued', 'sending') AND send_at <= ?
+           ORDER BY send_at ASC`,
+        )
+          .bind(targetIso)
+          .all()
+      )?.results || [];
+    for (const nl of dueNlRows) {
+      const text = `${nl.subject || ""}\n${nl.body_text || nl.body_html || ""}`;
+      const hits = await checkDispatchSpoilers(text, env, spoilerRules);
+      if (hits.length > 0) {
+        spoilerHits.push({ kind: "newsletter", id: nl.id, subject: nl.subject, hits });
+      }
+    }
+
+    return jsonResponse({
+      ok: true,
+      now: targetIso,
+      activeSubscribers,
+      dueNewsletters,
+      dueSocialPosts,
+      spoilerHits,
+    });
+  }
+
+  return jsonResponse({ ok: false, error: "Not Found" }, 404);
+}
