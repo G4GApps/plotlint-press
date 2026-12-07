@@ -828,7 +828,7 @@ test("Dashboard CMS CRUD, spoiler guard, test-send, media upload, dry-run, and D
     assert.match(dashHtml, /data-tab="posts"/);
     assert.match(dashHtml, /data-tab="media"/);
     assert.match(dashHtml, /dry-run-btn/);
-    assert.match(dashHtml, /social-counter/);
+    assert.match(dashHtml, /\/api\/dashboard\/social-studio\.js/);
 
     // 1. Blog Posts CRUD
     const createPostRes = await worker.fetch(
@@ -1574,6 +1574,203 @@ test("safe runtime fallback on unmigrated DB without subscribers.tags, newslette
     assert.equal(dashAutoRes.status, 200);
     assert.deepEqual((await dashAutoRes.json()).items, []);
   } finally {
+    db.close();
+  }
+});
+
+test("Social Studio batch create, draft, edit/delete, publish-now, test-connection, reply dispatch, and media library", async () => {
+  const db = new D1Memory();
+  const r2Map = new Map([
+    ["covers/clockwork.png", { body: new Uint8Array([137, 80, 78, 71]), httpMetadata: { contentType: "image/png" } }],
+  ]);
+  const r2 = {
+    async get(key) { return r2Map.get(key) || null; },
+    async put(key, body, opts) { r2Map.set(key, { body, httpMetadata: opts?.httpMetadata || {} }); },
+    async list() {
+      return {
+        objects: Array.from(r2Map.entries()).map(([key, v]) => ({ key, httpMetadata: v.httpMetadata })),
+      };
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  try {
+    await seedCatalogAndContent(db);
+    const env = makeEnv(db, {
+      ADMIN_TOKEN: "admin-secret",
+      PUBLIC_MEDIA: r2,
+      BLUESKY_HANDLE: "clara.bsky.social",
+      BLUESKY_APP_PASSWORD: "bsky-app-password",
+    });
+    const authHeaders = { "content-type": "application/json", authorization: "Bearer admin-secret" };
+
+    // 1. Social Studio frontend bundle endpoint
+    const jsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social-studio.js"),
+      env,
+      {},
+    );
+    assert.equal(jsRes.status, 200);
+    assert.match(jsRes.headers.get("content-type"), /javascript/);
+    const jsBody = await jsRes.text();
+    assert.match(jsBody, /PlotLintSocialStudio/);
+
+    // 2. Batch multi-platform create + per-channel overrides
+    const batchRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          platforms: ["bluesky", "x"],
+          body: "Default announcement copy for Alder Bay.",
+          overrides: { x: { body: "Short X announcement!" } },
+          link_url: "https://claravance.example/books/clockwork-almanac",
+          post_at: "2026-12-12T15:00:00Z",
+          status: "queued",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(batchRes.status, 200);
+    const batchJson = await batchRes.json();
+    assert.equal(batchJson.items.length, 2);
+    assert.equal(batchJson.items.find((x) => x.platform === "x").body, "Short X announcement!");
+
+    // 3. Draft post allows long/unscheduled copy until queued
+    const draftRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          platform: "bluesky",
+          body: "Draft idea about upcoming release.",
+          status: "draft",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(draftRes.status, 200);
+    const draftItem = (await draftRes.json()).item;
+    assert.equal(draftItem.status, "draft");
+
+    // 4. Edit draft via PUT and verify delete works
+    const editRes = await worker.fetch(
+      new Request(`https://claravance.example/api/dashboard/social/${draftItem.id}`, {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({ status: "queued", body: "Ready for Bluesky readers!" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(editRes.status, 200);
+    const edited = (await editRes.json()).item;
+    assert.equal(edited.status, "queued");
+    assert.equal(edited.body, "Ready for Bluesky readers!");
+
+    const bskyPosts = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.endsWith("/com.atproto.server.createSession")) {
+        return new Response(JSON.stringify({ accessJwt: "jwt-1", did: "did:plc:clara", handle: "clara.bsky.social" }), { status: 200 });
+      }
+      if (u.endsWith("/com.atproto.repo.createRecord")) {
+        bskyPosts.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ uri: "at://did:plc:clara/app.bsky.feed.post/now1", cid: "cid-now" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`);
+    };
+
+    // 5. Publish Now + Test Connection
+    const pubNowRes = await worker.fetch(
+      new Request(`https://claravance.example/api/dashboard/social/${edited.id}/publish-now`, {
+        method: "POST",
+        headers: authHeaders,
+      }),
+      env,
+      {},
+    );
+    assert.equal(pubNowRes.status, 200);
+    const pubNowData = await pubNowRes.json();
+    assert.equal(pubNowData.item.status, "posted");
+    assert.equal(pubNowData.item.remote_id, "at://did:plc:clara/app.bsky.feed.post/now1");
+
+    const testConnOk = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social/test-connection", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ platform: "bluesky" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(testConnOk.status, 200);
+    assert.equal((await testConnOk.json()).account, "clara.bsky.social");
+
+    const testConnMiss = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social/test-connection", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ platform: "x" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal((await testConnMiss.json()).ok, false);
+
+    // 6. Reply Spoiler Guard + send_now Bluesky dispatch
+    await db.prepare(
+      `INSERT INTO social_replies (id, platform, cid, reason, author_handle, text, root_uri, root_cid, received_at, status, created_at, updated_at)
+       VALUES ('at://did:plc:r/app.bsky.feed.post/1', 'bluesky', 'cid-r1', 'reply', 'reader.bsky.social', 'Who did it?', 'at://root', 'cid-root', '2026-06-01T10:00:00Z', 'new', '2026-06-01T10:00:00Z', '2026-06-01T10:00:00Z')`,
+    ).run();
+
+    const badReply = await worker.fetch(
+      new Request(`https://claravance.example/api/dashboard/replies/${encodeURIComponent("at://did:plc:r/app.bsky.feed.post/1")}`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ action: "approve", reply_text: "It was Valen Thorn!", send_now: true }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(badReply.status, 400);
+
+    const goodReply = await worker.fetch(
+      new Request(`https://claravance.example/api/dashboard/replies/${encodeURIComponent("at://did:plc:r/app.bsky.feed.post/1")}`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ action: "approve", reply_text: "Read Chapter 1 at https://claravance.example to find out!", send_now: true }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(goodReply.status, 200);
+    assert.equal((await goodReply.json()).item.status, "posted");
+    assert.equal(bskyPosts.at(-1).record.reply.parent.uri, "at://did:plc:r/app.bsky.feed.post/1");
+    assert.equal(bskyPosts.at(-1).record.facets.length, 1);
+
+    // 7. Delete post + list Media Library
+    const delRes = await worker.fetch(
+      new Request(`https://claravance.example/api/dashboard/social/${batchJson.items[0].id}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      }),
+      env,
+      {},
+    );
+    assert.equal(delRes.status, 200);
+
+    const mediaListRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/media", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(mediaListRes.status, 200);
+    const mediaList = await mediaListRes.json();
+    assert.ok(mediaList.items.some((m) => m.url === "/media/covers/clockwork.png"));
+  } finally {
+    globalThis.fetch = originalFetch;
     db.close();
   }
 });

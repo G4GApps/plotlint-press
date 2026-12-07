@@ -13,8 +13,13 @@ import {
   loadSettings,
   loadActiveSpoilerRules,
   checkDispatchSpoilers,
+  dispatchSocialPost,
+  postBlueskyReply,
+  testSocialConnection,
+  isPermanentSocialError,
   sendConfiguredEmail,
 } from "./platforms.mjs";
+import { SOCIAL_STUDIO_JS } from "./social-studio.mjs";
 
 const SECRET_KEYS = [
   "ses_access_key_id",
@@ -210,6 +215,16 @@ export async function handleDashboardRequest(request, env, ctx) {
     );
   }
 
+  if (method === "GET" && path === "/api/dashboard/social-studio.js") {
+    return new Response(SOCIAL_STUDIO_JS, {
+      status: 200,
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "no-cache",
+      },
+    });
+  }
+
   if (method === "POST" && path === "/api/dashboard/login") {
     const body = await parseJsonBody(request);
     const password = String(body.password || "");
@@ -324,6 +339,7 @@ export async function handleDashboardRequest(request, env, ctx) {
         sent: nlM.sent || 0,
       },
       social: {
+        draft: socM.draft || 0,
         queued: (socM.queued || 0) + (socM.processing || 0),
         posted: socM.posted || 0,
         failed: socM.failed || 0,
@@ -618,113 +634,241 @@ export async function handleDashboardRequest(request, env, ctx) {
 
   if (method === "POST" && path === "/api/dashboard/social") {
     const body = await parseJsonBody(request);
-    const platform = String(body.platform || "").trim().toLowerCase();
-    if (!SUPPORTED_PLATFORMS.has(platform)) {
-      return jsonResponse({ ok: false, error: `Unsupported platform: ${body.platform || ""}` }, 400);
-    }
-
-    const text = String(body.body || "").trim();
-    if (!text) {
-      return jsonResponse({ ok: false, error: "Social post body is required" }, 400);
-    }
-
     const config = await loadConfig(env, request.url);
-    const limit = Number(config?.platforms?.limits?.[platform] || PLATFORM_LIMITS[platform] || 300);
-    if (text.length > limit) {
-      return jsonResponse(
-        {
-          ok: false,
-          error: `Post exceeds ${platform} character limit (${text.length}/${limit})`,
-          length: text.length,
-          limit,
-        },
-        400,
-      );
+    const spoilerRules = await loadActiveSpoilerRules(env);
+    const allowedStatuses = new Set(["draft", "queued", "canceled", "dismissed"]);
+
+    let specs = [];
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      specs = body.items;
+    } else if (Array.isArray(body.platforms) && body.platforms.length > 0) {
+      const overrides = body.overrides && typeof body.overrides === "object" ? body.overrides : {};
+      specs = body.platforms.map((plat) => {
+        const key = String(plat || "").trim().toLowerCase();
+        const ov = overrides[key] && typeof overrides[key] === "object" ? overrides[key] : {};
+        return {
+          platform: key,
+          body: typeof ov.body === "string" && ov.body.trim() ? ov.body : body.body,
+          link_url: ov.link_url !== undefined ? ov.link_url : body.link_url,
+          media_url: ov.media_url !== undefined ? ov.media_url : body.media_url,
+          media_type: ov.media_type !== undefined ? ov.media_type : body.media_type,
+          post_at: ov.post_at || body.post_at,
+          status: body.status,
+        };
+      });
+    } else {
+      specs = [body];
     }
 
-    const hits = await checkDispatchSpoilers(text, env);
-    if (hits.length > 0) {
-      return jsonResponse(
-        {
-          ok: false,
-          error: "Spoiler guard blocked this post.",
-          hits,
-        },
-        400,
-      );
-    }
-
-    const id = String(body.id || "").trim() || randomId("soc");
-    const postAt = String(body.post_at || nowIso).trim() || nowIso;
-    const status = body.status === "canceled" || body.status === "dismissed" ? body.status : "queued";
-
-    await env.DB.prepare(
-      `INSERT INTO social_posts
-       (id, platform, body, link_url, media_url, media_type, post_at, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
+    const validated = [];
+    for (const spec of specs) {
+      const platform = String(spec.platform || "").trim().toLowerCase();
+      if (!SUPPORTED_PLATFORMS.has(platform)) {
+        return jsonResponse({ ok: false, error: `Unsupported platform: ${spec.platform || ""}` }, 400);
+      }
+      const text = String(spec.body || "").trim();
+      if (!text) {
+        return jsonResponse({ ok: false, error: "Social post body is required" }, 400);
+      }
+      const status = spec.status && allowedStatuses.has(String(spec.status)) ? String(spec.status) : "queued";
+      const limit = Number(config?.platforms?.limits?.[platform] || PLATFORM_LIMITS[platform] || 300);
+      if (status !== "draft" && text.length > limit) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: `Post exceeds ${platform} character limit (${text.length}/${limit})`,
+            length: text.length,
+            limit,
+            platform,
+          },
+          400,
+        );
+      }
+      if (status !== "draft") {
+        const hits = await checkDispatchSpoilers(text, env, spoilerRules);
+        if (hits.length > 0) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: "Spoiler guard blocked this post.",
+              hits,
+              platform,
+            },
+            400,
+          );
+        }
+      }
+      const id = String(spec.id || "").trim() || randomId("soc");
+      const postAt = String(spec.post_at || nowIso).trim() || nowIso;
+      validated.push({
         id,
         platform,
-        text,
-        body.link_url || null,
-        body.media_url || null,
-        body.media_type || null,
-        postAt,
+        body: text,
+        link_url: spec.link_url ? String(spec.link_url).trim() : null,
+        media_url: spec.media_url ? String(spec.media_url).trim() : null,
+        media_type: spec.media_type ? String(spec.media_type).trim() : null,
+        post_at: postAt,
         status,
-        nowIso,
-        nowIso,
-      )
-      .run();
+      });
+    }
 
-    const saved = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
-    return jsonResponse({ ok: true, item: saved });
+    const inserted = [];
+    for (const v of validated) {
+      await env.DB.prepare(
+        `INSERT INTO social_posts
+         (id, platform, body, link_url, media_url, media_type, post_at, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          v.id,
+          v.platform,
+          v.body,
+          v.link_url,
+          v.media_url,
+          v.media_type,
+          v.post_at,
+          v.status,
+          nowIso,
+          nowIso,
+        )
+        .run();
+      const saved = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(v.id).first();
+      if (saved) inserted.push(saved);
+    }
+
+    return jsonResponse({ ok: true, item: inserted[0] || null, items: inserted });
   }
 
-  if (method === "POST" && path.startsWith("/api/dashboard/social/")) {
+  if (method === "POST" && path === "/api/dashboard/social/test-connection") {
+    const body = await parseJsonBody(request);
+    const platform = String(body.platform || "").trim().toLowerCase();
+    if (!SUPPORTED_PLATFORMS.has(platform)) {
+      return jsonResponse({ ok: false, platform, error: `Unsupported platform: ${body.platform || ""}` }, 400);
+    }
+    const settings = await loadSettings(env);
+    const res = await testSocialConnection(platform, settings);
+    return jsonResponse(res, 200);
+  }
+
+  if (
+    method === "POST" &&
+    path.startsWith("/api/dashboard/social/") &&
+    path.endsWith("/publish-now")
+  ) {
+    const id = decodeURIComponent(path.slice("/api/dashboard/social/".length, -"/publish-now".length));
+    const existing = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+    if (!existing) {
+      return jsonResponse({ ok: false, error: "Social post not found" }, 404);
+    }
+    const config = await loadConfig(env, request.url);
+    const limit = Number(
+      config?.platforms?.limits?.[existing.platform] || PLATFORM_LIMITS[existing.platform] || 300,
+    );
+    if (String(existing.body || "").length > limit) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: `Post exceeds ${existing.platform} character limit (${String(existing.body || "").length}/${limit})`,
+        },
+        400,
+      );
+    }
+    const hits = await checkDispatchSpoilers(existing.body, env);
+    if (hits.length > 0) {
+      return jsonResponse({ ok: false, error: "Spoiler guard blocked this post.", hits }, 400);
+    }
+    const settings = await loadSettings(env);
+    try {
+      const res = await dispatchSocialPost(existing, settings);
+      const nextStatus = res.status === "processing" ? "processing" : "posted";
+      await env.DB.prepare(
+        "UPDATE social_posts SET status = ?, remote_id = ?, container_id = ?, posted_at = ?, error = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(
+          nextStatus,
+          res.remoteId || null,
+          res.containerId || existing.container_id || null,
+          nextStatus === "posted" ? nowIso : existing.posted_at || null,
+          nowIso,
+          id,
+        )
+        .run();
+      const updated = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+      return jsonResponse({ ok: true, item: updated });
+    } catch (err) {
+      const errMsg = err?.message || String(err);
+      const attempts = Number(existing.attempts || 0) + 1;
+      const permanent = isPermanentSocialError(errMsg);
+      const nextStatus = permanent ? "failed" : existing.status;
+      await env.DB.prepare(
+        "UPDATE social_posts SET status = ?, attempts = ?, error = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(nextStatus, attempts, errMsg, nowIso, id)
+        .run();
+      const updated = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+      return jsonResponse({ ok: false, error: errMsg, item: updated }, 502);
+    }
+  }
+
+  if (path.startsWith("/api/dashboard/social/")) {
     const id = decodeURIComponent(path.slice("/api/dashboard/social/".length));
     const existing = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
     if (!existing) {
       return jsonResponse({ ok: false, error: "Social post not found" }, 404);
     }
-    const body = await parseJsonBody(request);
-    const allowedStatuses = new Set(["queued", "dismissed", "canceled"]);
-    const nextStatus =
-      body.status && allowedStatuses.has(body.status) ? body.status : existing.status;
-    const nextBody = typeof body.body === "string" ? body.body : existing.body;
-    const nextPostAt = typeof body.post_at === "string" ? body.post_at : existing.post_at;
-    const nextLinkUrl = typeof body.link_url === "string" ? body.link_url : existing.link_url;
-
-    if (nextStatus === "queued") {
-      const config = await loadConfig(env, request.url);
-      const limit = Number(
-        config?.platforms?.limits?.[existing.platform] || PLATFORM_LIMITS[existing.platform] || 300,
-      );
-      if (String(nextBody).length > limit) {
-        return jsonResponse(
-          {
-            ok: false,
-            error: `Post exceeds ${existing.platform} character limit (${String(nextBody).length}/${limit})`,
-          },
-          400,
-        );
-      }
-      const hits = await checkDispatchSpoilers(nextBody, env);
-      if (hits.length > 0) {
-        return jsonResponse({ ok: false, error: "Spoiler guard blocked this post.", hits }, 400);
-      }
+    if (method === "DELETE") {
+      await env.DB.prepare("DELETE FROM social_posts WHERE id = ?").bind(id).run();
+      return jsonResponse({ ok: true, deleted: id });
     }
+    if (method === "POST" || method === "PUT") {
+      const body = await parseJsonBody(request);
+      const nextPlatform =
+        typeof body.platform === "string" && body.platform.trim()
+          ? body.platform.trim().toLowerCase()
+          : existing.platform;
+      if (!SUPPORTED_PLATFORMS.has(nextPlatform)) {
+        return jsonResponse({ ok: false, error: `Unsupported platform: ${nextPlatform}` }, 400);
+      }
+      const allowedStatuses = new Set(["draft", "queued", "dismissed", "canceled"]);
+      const nextStatus =
+        body.status && allowedStatuses.has(body.status) ? body.status : existing.status;
+      const nextBody = typeof body.body === "string" ? body.body : existing.body;
+      const nextPostAt = typeof body.post_at === "string" ? body.post_at : existing.post_at;
+      const nextLinkUrl = body.link_url !== undefined ? (body.link_url ? String(body.link_url).trim() : null) : existing.link_url;
+      const nextMediaUrl = body.media_url !== undefined ? (body.media_url ? String(body.media_url).trim() : null) : existing.media_url;
+      const nextMediaType = body.media_type !== undefined ? (body.media_type ? String(body.media_type).trim() : null) : existing.media_type;
 
-    await env.DB.prepare(
-      `UPDATE social_posts
-       SET status = ?, body = ?, post_at = ?, link_url = ?, error = CASE WHEN ? = 'queued' THEN NULL ELSE error END, updated_at = ?
-       WHERE id = ?`,
-    )
-      .bind(nextStatus, nextBody, nextPostAt, nextLinkUrl, nextStatus, nowIso, id)
-      .run();
+      if (nextStatus === "queued") {
+        const config = await loadConfig(env, request.url);
+        const limit = Number(
+          config?.platforms?.limits?.[nextPlatform] || PLATFORM_LIMITS[nextPlatform] || 300,
+        );
+        if (String(nextBody).length > limit) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: `Post exceeds ${nextPlatform} character limit (${String(nextBody).length}/${limit})`,
+            },
+            400,
+          );
+        }
+        const hits = await checkDispatchSpoilers(nextBody, env);
+        if (hits.length > 0) {
+          return jsonResponse({ ok: false, error: "Spoiler guard blocked this post.", hits }, 400);
+        }
+      }
 
-    const updated = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
-    return jsonResponse({ ok: true, item: updated });
+      await env.DB.prepare(
+        `UPDATE social_posts
+         SET platform = ?, status = ?, body = ?, post_at = ?, link_url = ?, media_url = ?, media_type = ?, error = CASE WHEN ? = 'queued' THEN NULL ELSE error END, updated_at = ?
+         WHERE id = ?`,
+      )
+        .bind(nextPlatform, nextStatus, nextBody, nextPostAt, nextLinkUrl, nextMediaUrl, nextMediaType, nextStatus, nowIso, id)
+        .run();
+
+      const updated = await env.DB.prepare("SELECT * FROM social_posts WHERE id = ?").bind(id).first();
+      return jsonResponse({ ok: true, item: updated });
+    }
   }
 
   if (method === "GET" && path === "/api/dashboard/newsletters") {
@@ -1176,9 +1320,43 @@ export async function handleDashboardRequest(request, env, ctx) {
 
     const action = String(body.action || "").toLowerCase();
     const statusMap = { approve: "approved", skip: "skipped", hold: "held" };
-    const nextStatus = statusMap[action] || (body.status ? String(body.status) : existing.status);
+    let nextStatus = statusMap[action] || (body.status ? String(body.status) : existing.status);
     const replyText = typeof body.reply_text === "string" ? body.reply_text : existing.reply_text;
     const note = typeof body.decision_note === "string" ? body.decision_note : existing.decision_note;
+
+    if (replyText && String(replyText).trim() && (nextStatus === "approved" || body.send_now)) {
+      const hits = await checkDispatchSpoilers(replyText, env);
+      if (hits.length > 0) {
+        return jsonResponse({ ok: false, error: "Spoiler guard blocked this reply.", hits }, 400);
+      }
+    }
+
+    if (body.send_now && replyText && String(replyText).trim() && String(existing.platform || "bluesky").toLowerCase() === "bluesky") {
+      const settings = await loadSettings(env);
+      try {
+        const res = await postBlueskyReply({ ...existing, reply_text: replyText.trim() }, settings);
+        await env.DB.prepare(
+          `UPDATE social_replies
+           SET status = 'posted', reply_text = ?, decision_note = ?, decided_by = 'dashboard', decided_at = ?, remote_id = ?, posted_at = ?, error = NULL, updated_at = ?
+           WHERE id = ?`,
+        )
+          .bind(replyText.trim(), note, nowIso, res.remoteId || null, nowIso, nowIso, id)
+          .run();
+        const updated = await env.DB.prepare("SELECT * FROM social_replies WHERE id = ?").bind(id).first();
+        return jsonResponse({ ok: true, item: updated });
+      } catch (err) {
+        const errMsg = err?.message || String(err);
+        await env.DB.prepare(
+          `UPDATE social_replies
+           SET status = 'failed', reply_text = ?, decision_note = ?, decided_by = 'dashboard', decided_at = ?, error = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+          .bind(replyText.trim(), note, nowIso, errMsg, nowIso, id)
+          .run();
+        const updated = await env.DB.prepare("SELECT * FROM social_replies WHERE id = ?").bind(id).first();
+        return jsonResponse({ ok: false, error: errMsg, item: updated }, 502);
+      }
+    }
 
     await env.DB.prepare(
       `UPDATE social_replies
@@ -1263,6 +1441,74 @@ export async function handleDashboardRequest(request, env, ctx) {
     }
     await env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(id).run();
     return jsonResponse({ ok: true, deleted: id });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/media") {
+    const items = [];
+    const seenUrls = new Set();
+    const resolveUrl = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s) return "";
+      if (/^https?:\/\//i.test(s) || s.startsWith("/")) return s;
+      return `/media/${s.replace(/^\/+/, "")}`;
+    };
+
+    const booksRes = await env.DB.prepare(
+      "SELECT book_id, title, cover_path FROM books_catalog ORDER BY number ASC",
+    ).all();
+    for (const b of booksRes?.results || []) {
+      const u = resolveUrl(b.cover_path);
+      if (u && !seenUrls.has(u)) {
+        seenUrls.add(u);
+        items.push({
+          key: String(b.cover_path || ""),
+          url: u,
+          label: `${b.title || b.book_id} Cover`,
+          source: "book",
+          content_type: "image/jpeg",
+        });
+      }
+    }
+
+    const postsRes = await env.DB.prepare(
+      "SELECT id, title, hero_image FROM posts WHERE hero_image IS NOT NULL AND TRIM(hero_image) != '' ORDER BY publish_at DESC LIMIT 50",
+    ).all();
+    for (const p of postsRes?.results || []) {
+      const u = resolveUrl(p.hero_image);
+      if (u && !seenUrls.has(u)) {
+        seenUrls.add(u);
+        items.push({
+          key: String(p.hero_image || ""),
+          url: u,
+          label: p.title || p.id,
+          source: "post",
+          content_type: "image/jpeg",
+        });
+      }
+    }
+
+    if (env?.PUBLIC_MEDIA && typeof env.PUBLIC_MEDIA.list === "function") {
+      try {
+        const listed = await env.PUBLIC_MEDIA.list({ limit: 100 });
+        for (const obj of listed?.objects || []) {
+          const u = `/media/${String(obj.key || "").replace(/^\/+/, "")}`;
+          if (!seenUrls.has(u)) {
+            seenUrls.add(u);
+            items.push({
+              key: obj.key,
+              url: u,
+              label: obj.key,
+              source: "r2",
+              content_type: obj.httpMetadata?.contentType || "application/octet-stream",
+            });
+          }
+        }
+      } catch {
+        // Ignore R2 listing errors gracefully.
+      }
+    }
+
+    return jsonResponse({ ok: true, items });
   }
 
   if (method === "POST" && path === "/api/dashboard/media") {

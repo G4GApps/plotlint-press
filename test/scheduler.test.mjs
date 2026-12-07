@@ -567,3 +567,78 @@ test("scheduler runs welcome drip automations with spoiler guard and filters new
     db.close();
   }
 });
+
+test("scheduler uploads Bluesky images, builds UTF-8 URL facets, skips drafts, and posts approved replies", async () => {
+  const db = new D1Memory();
+  const originalFetch = globalThis.fetch;
+  const createdRecords = [];
+
+  try {
+    const now = "2026-06-02T12:00:00.000Z";
+    await db
+      .prepare(
+        `INSERT INTO social_posts (id, platform, body, media_url, media_type, post_at, status, created_at, updated_at)
+         VALUES
+           ('sp-media', 'bluesky', 'Check out the cover: https://claravance.example/books/b1 #mystery', 'https://claravance.example/media/cover.png', 'image', '2026-06-02T11:00:00.000Z', 'queued', ?, ?),
+           ('sp-draft', 'bluesky', 'Should stay draft.', NULL, NULL, '2026-06-02T11:00:00.000Z', 'draft', ?, ?)`,
+      )
+      .bind(now, now, now, now)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO social_replies (id, platform, cid, reason, author_handle, text, root_uri, root_cid, received_at, status, reply_text, decided_at, created_at, updated_at)
+         VALUES ('at://did:plc:reader/app.bsky.feed.post/r9', 'bluesky', 'cid-r9', 'reply', 'reader.bsky.social', 'When is Book 2 out?', 'at://root9', 'cid-root9', ?, 'approved', 'Out now! https://claravance.example', ?, ?, ?)`,
+      )
+      .bind(now, now, now, now)
+      .run();
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u === "https://claravance.example/media/cover.png") {
+        return new Response(new Uint8Array([137, 80, 78, 71]), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
+      if (u.endsWith("/com.atproto.server.createSession")) {
+        return jsonResponse({ accessJwt: "bsky-jwt", did: "did:plc:clara", handle: "clara.bsky.social" });
+      }
+      if (u.endsWith("/com.atproto.repo.uploadBlob")) {
+        assert.equal(init.headers["content-type"], "image/png");
+        return jsonResponse({ blob: { $type: "blob", ref: { $link: "bafyblob1" }, mimeType: "image/png", size: 4 } });
+      }
+      if (u.endsWith("/com.atproto.repo.createRecord")) {
+        const body = JSON.parse(init.body);
+        createdRecords.push(body);
+        return jsonResponse({ uri: `at://did:plc:clara/app.bsky.feed.post/${createdRecords.length}`, cid: "cid-x" });
+      }
+      if (u.includes("listNotifications")) {
+        return jsonResponse({ notifications: [] });
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`);
+    };
+
+    const env = makeEnv(db);
+    const res = await runScheduled(env, now);
+    assert.equal(res.socialProcessed, 1);
+    assert.equal(res.repliesPosted, 1);
+    assert.equal(createdRecords.length, 2);
+
+    // First record: uploaded image embed + link facet
+    assert.equal(createdRecords[0].record.embed.$type, "app.bsky.embed.images");
+    assert.equal(createdRecords[0].record.facets[0].features[0].uri, "https://claravance.example/books/b1");
+
+    // Second record: Bluesky threaded reply
+    assert.equal(createdRecords[1].record.reply.parent.cid, "cid-r9");
+
+    const draftRow = await db.prepare("SELECT status FROM social_posts WHERE id = 'sp-draft'").first();
+    assert.equal(draftRow.status, "draft");
+
+    const replyAfter = await db.prepare("SELECT status, remote_id FROM social_replies WHERE id = 'at://did:plc:reader/app.bsky.feed.post/r9'").first();
+    assert.equal(replyAfter.status, "posted");
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});

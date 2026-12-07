@@ -4,6 +4,7 @@ import {
   loadActiveSpoilerRules,
   checkDispatchSpoilers,
   dispatchSocialPost,
+  postBlueskyReply,
   isPermanentSocialError,
   isPermanentSendError,
   sendConfiguredEmail,
@@ -499,10 +500,82 @@ export async function processAutomations(env, settings, nowIso = new Date().toIS
   return { automationsProcessed, automationEmailsSent, automationSpoilerBlocked };
 }
 
+export async function processApprovedReplies(env, settings, nowIso = new Date().toISOString()) {
+  if (!env?.DB) return 0;
+  let rows = [];
+  try {
+    const res = await env.DB.prepare(
+      `SELECT * FROM social_replies
+       WHERE status = 'approved'
+         AND reply_text IS NOT NULL
+         AND TRIM(reply_text) != ''
+       ORDER BY decided_at ASC, received_at ASC
+       LIMIT 25`,
+    ).all();
+    rows = res?.results || [];
+  } catch (err) {
+    if (isMissingSchemaError(err)) return 0;
+    throw err;
+  }
+
+  if (!rows.length) return 0;
+  const spoilerRules = await loadActiveSpoilerRules(env);
+  let repliesPosted = 0;
+
+  for (const row of rows) {
+    const replyText = String(row.reply_text || "").trim();
+    const hits = await checkDispatchSpoilers(replyText, env, spoilerRules);
+    if (hits.length > 0) {
+      const hitList = hits.map(formatHitLabel).join(", ");
+      const msg = `Permanent spoiler guard hit: ${hitList}`;
+      await env.DB.prepare(
+        "UPDATE social_replies SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+      )
+        .bind(msg, nowIso, row.id)
+        .run();
+      continue;
+    }
+
+    if (String(row.platform || "bluesky").toLowerCase() !== "bluesky") {
+      continue;
+    }
+
+    try {
+      const res = await postBlueskyReply(row, settings);
+      await env.DB.prepare(
+        "UPDATE social_replies SET status = 'posted', remote_id = ?, posted_at = ?, error = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(res.remoteId || null, nowIso, nowIso, row.id)
+        .run();
+      repliesPosted += 1;
+    } catch (err) {
+      const errMsg = err?.message || String(err);
+      const attempts = Number(row.attempts || 0) + 1;
+      const permanent = isPermanentSocialError(errMsg) || attempts >= 3;
+      if (permanent) {
+        await env.DB.prepare(
+          "UPDATE social_replies SET status = 'failed', attempts = ?, error = ?, updated_at = ? WHERE id = ?",
+        )
+          .bind(attempts, errMsg, nowIso, row.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          "UPDATE social_replies SET attempts = ?, error = ?, updated_at = ? WHERE id = ?",
+        )
+          .bind(attempts, errMsg, nowIso, row.id)
+          .run();
+      }
+    }
+  }
+
+  return repliesPosted;
+}
+
 export async function runScheduled(env, nowIso = new Date().toISOString()) {
   const settings = await loadSettings(env);
   await refreshMetaTokens(env, settings, nowIso);
   const socialProcessed = await processSocialQueue(env, settings, nowIso);
+  const repliesPosted = await processApprovedReplies(env, settings, nowIso);
   const { newslettersProcessed, emailsSent } = await processNewsletters(env, settings, nowIso);
   const {
     automationsProcessed,
@@ -518,6 +591,7 @@ export async function runScheduled(env, nowIso = new Date().toISOString()) {
     automationEmailsSent,
     automationSpoilerBlocked,
     socialProcessed,
+    repliesPosted,
     repliesFetched,
   };
 }

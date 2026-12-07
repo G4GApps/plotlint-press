@@ -307,14 +307,75 @@ export async function createBlueskySession(settings) {
   return readJsonResponse(res, "Bluesky createSession");
 }
 
+function extractBlueskyLinkFacets(text) {
+  const src = String(text || "");
+  if (!src) return [];
+  const encoder = new TextEncoder();
+  const facets = [];
+  const re = /https?:\/\/[^\s<>()]+/g;
+  let match;
+  while ((match = re.exec(src)) !== null) {
+    let rawUrl = match[0];
+    while (rawUrl.length > 0 && /[.,!?;:)\]]$/.test(rawUrl)) {
+      rawUrl = rawUrl.slice(0, -1);
+    }
+    if (!rawUrl) continue;
+    const byteStart = encoder.encode(src.slice(0, match.index)).byteLength;
+    const byteEnd = byteStart + encoder.encode(rawUrl).byteLength;
+    facets.push({
+      index: { byteStart, byteEnd },
+      features: [{ $type: "app.bsky.richtext.facet#link", uri: rawUrl }],
+    });
+  }
+  return facets;
+}
+
 export async function postBluesky(row, settings) {
   const session = await createBlueskySession(settings);
+  const text = String(row.body || "");
+  const facets = extractBlueskyLinkFacets(text);
   const record = {
     $type: "app.bsky.feed.post",
-    text: row.body,
+    text,
     createdAt: new Date().toISOString(),
+    ...(facets.length ? { facets } : {}),
   };
-  if (row.link_url) {
+
+  let attachedImage = false;
+  if (row.media_url && row.media_type !== "video") {
+    try {
+      const imgRes = await fetch(row.media_url);
+      if (imgRes.ok) {
+        const ct = String(imgRes.headers.get("content-type") || "image/png").split(";")[0].trim();
+        const bytes = await imgRes.arrayBuffer();
+        const uploadRes = await fetch("https://bsky.social/xrpc/com.atproto.repo.uploadBlob", {
+          method: "POST",
+          headers: {
+            "content-type": ct || "image/png",
+            authorization: `Bearer ${session.accessJwt}`,
+          },
+          body: bytes,
+        });
+        const uploaded = await readJsonResponse(uploadRes, "Bluesky uploadBlob");
+        if (uploaded?.blob) {
+          record.embed = {
+            $type: "app.bsky.embed.images",
+            images: [
+              {
+                alt: String(row.media_alt || text || "Book promotional image").slice(0, 120),
+                image: uploaded.blob,
+              },
+            ],
+          };
+          attachedImage = true;
+        }
+      }
+    } catch {
+      // Fall back to external card embed if media upload cannot complete.
+    }
+  }
+
+  if (!attachedImage && row.link_url) {
     record.embed = {
       $type: "app.bsky.embed.external",
       external: {
@@ -338,6 +399,120 @@ export async function postBluesky(row, settings) {
   });
   const data = await readJsonResponse(res, "Bluesky createRecord");
   return { status: "posted", remoteId: data.uri || data.cid || "" };
+}
+
+export async function postBlueskyReply(replyRow, settings) {
+  const text = String(replyRow?.reply_text || "").trim();
+  if (!text) {
+    throw new Error("Missing reply_text for Bluesky reply");
+  }
+  const session = await createBlueskySession(settings);
+  const facets = extractBlueskyLinkFacets(text);
+  const parentUri = replyRow.id;
+  const parentCid = replyRow.cid;
+  const rootUri = replyRow.root_uri || parentUri;
+  const rootCid = replyRow.root_cid || parentCid;
+  if (!parentUri || !parentCid) {
+    throw new Error("Reply record missing parent URI or CID");
+  }
+  const record = {
+    $type: "app.bsky.feed.post",
+    text,
+    createdAt: new Date().toISOString(),
+    reply: {
+      root: { uri: rootUri, cid: rootCid },
+      parent: { uri: parentUri, cid: parentCid },
+    },
+    ...(facets.length ? { facets } : {}),
+  };
+  const res = await fetch("https://bsky.social/xrpc/com.atproto.repo.createRecord", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${session.accessJwt}`,
+    },
+    body: JSON.stringify({
+      repo: session.did,
+      collection: "app.bsky.feed.post",
+      record,
+    }),
+  });
+  const data = await readJsonResponse(res, "Bluesky reply createRecord");
+  return { status: "posted", remoteId: data.uri || data.cid || "" };
+}
+
+export async function testSocialConnection(platform, settings) {
+  const plat = String(platform || "").trim().toLowerCase();
+  try {
+    if (plat === "bluesky") {
+      const session = await createBlueskySession(settings || {});
+      return {
+        ok: true,
+        platform: "bluesky",
+        account: session.handle || settings.bluesky_handle || "connected",
+      };
+    }
+    if (plat === "x") {
+      if (
+        !settings?.x_api_key ||
+        !settings?.x_api_secret ||
+        !settings?.x_access_token ||
+        !settings?.x_access_secret
+      ) {
+        return { ok: false, platform: "x", error: "Missing X OAuth 1.0a API key/secret or access tokens." };
+      }
+      const url = "https://api.twitter.com/2/users/me";
+      const authHeader = await oauth1Header({
+        method: "GET",
+        url,
+        consumerKey: settings.x_api_key,
+        consumerSecret: settings.x_api_secret,
+        token: settings.x_access_token,
+        tokenSecret: settings.x_access_secret,
+      });
+      const authorization = typeof authHeader === "string" ? authHeader : authHeader?.Authorization || "";
+      const res = await fetch(url, { headers: { authorization } });
+      const data = await readJsonResponse(res, "X users/me");
+      const username = data?.data?.username || data?.data?.id || "connected";
+      return {
+        ok: true,
+        platform: "x",
+        account: String(username).startsWith("@") ? String(username) : `@${username}`,
+      };
+    }
+    if (plat === "instagram") {
+      if (!settings?.ig_user_id || !settings?.meta_access_token) {
+        return { ok: false, platform: "instagram", error: "Missing Instagram Business ID or Meta Access Token." };
+      }
+      const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(settings.ig_user_id)}?fields=id,username&access_token=${encodeURIComponent(settings.meta_access_token)}`;
+      const res = await fetch(url);
+      const data = await readJsonResponse(res, "Instagram account check");
+      const acct = data?.username ? `@${data.username}` : data?.id || settings.ig_user_id;
+      return { ok: true, platform: "instagram", account: String(acct) };
+    }
+    if (plat === "facebook") {
+      if (!settings?.meta_page_id || !settings?.meta_access_token) {
+        return { ok: false, platform: "facebook", error: "Missing Facebook Page ID or Meta Access Token." };
+      }
+      const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(settings.meta_page_id)}?fields=id,name&access_token=${encodeURIComponent(settings.meta_access_token)}`;
+      const res = await fetch(url);
+      const data = await readJsonResponse(res, "Facebook Page check");
+      return { ok: true, platform: "facebook", account: String(data?.name || data?.id || settings.meta_page_id) };
+    }
+    if (plat === "threads") {
+      if (!settings?.threads_user_id || !settings?.threads_access_token) {
+        return { ok: false, platform: "threads", error: "Missing Threads User ID or Threads Access Token." };
+      }
+      const url = `https://graph.threads.net/v1.0/${encodeURIComponent(settings.threads_user_id)}?fields=id,username&access_token=${encodeURIComponent(settings.threads_access_token)}`;
+      const res = await fetch(url);
+      const data = await readJsonResponse(res, "Threads profile check");
+      const acct = data?.username ? `@${data.username}` : data?.id || settings.threads_user_id;
+      return { ok: true, platform: "threads", account: String(acct) };
+    }
+    return { ok: false, platform: plat, error: `Unsupported platform: ${platform}` };
+  } catch (err) {
+    return { ok: false, platform: plat, error: err?.message || String(err) };
+  }
 }
 
 export async function postX(row, settings) {

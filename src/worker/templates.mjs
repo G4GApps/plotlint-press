@@ -1,5 +1,6 @@
 import { escapeHtml } from "../lib/markdown.mjs";
 import { PLATFORM_LIMITS } from "../lib/tokens.mjs";
+import { SOCIAL_STUDIO_CSS } from "./social-studio.mjs";
 
 const VALID_THEMES = new Set(["editorial-paper", "coastal-slate", "midnight-ink"]);
 
@@ -1679,6 +1680,10 @@ export function renderStatusPage({
 
 export function renderDashboardHtml({ config, siteUrl, authenticated = false }) {
   const siteTitle = config?.site_title || config?.author?.name || "PlotLint Press";
+  const authorName = config?.author?.name || siteTitle;
+  const authorPhotoRaw = config?.author?.photo_path || config?.author?.avatar || "";
+  const authorPhotoUrl = authorPhotoRaw ? mediaSrc(authorPhotoRaw) : "";
+  const authorHandle = config?.author?.bluesky || "";
   const base = String(siteUrl || config?.site_url || "").replace(/\/+$/, "");
   const isDemo = Boolean(config?.demo_mode);
   const platformLimitsJson = JSON.stringify({
@@ -1686,7 +1691,8 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     ...(config?.platforms?.limits || {}),
   }).replace(/<\//g, "<\\/");
 
-  const content = `<div id="dashboard-root" data-authenticated="${authenticated ? "true" : "false"}" data-demo="${isDemo ? "true" : "false"}" data-site-url="${escapeHtml(base)}">
+  const content = `<style>${SOCIAL_STUDIO_CSS}</style>
+<div id="dashboard-root" data-authenticated="${authenticated ? "true" : "false"}" data-demo="${isDemo ? "true" : "false"}" data-site-url="${escapeHtml(base)}">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
     <div>
       <h1>Admin Dashboard</h1>
@@ -1726,7 +1732,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       <button id="dash-tab-posts" class="btn btn-sm btn-outline" data-tab="posts" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Posts</button>
       <button id="dash-tab-newsletters" class="btn btn-sm btn-outline" data-tab="newsletters" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Newsletters</button>
       <button id="dash-tab-automations" class="btn btn-sm btn-outline" data-tab="automations" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Automations</button>
-      <button id="dash-tab-social" class="btn btn-sm btn-outline" data-tab="social" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Social Queue</button>
+      <button id="dash-tab-social" class="btn btn-sm btn-outline" data-tab="social" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Social Studio</button>
       <button id="dash-tab-replies" class="btn btn-sm btn-outline" data-tab="replies" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Replies</button>
       <button id="dash-tab-subscribers" class="btn btn-sm btn-outline" data-tab="subscribers" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Subscribers</button>
       <button id="dash-tab-announcements" class="btn btn-sm btn-outline" data-tab="announcements" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Announcements</button>
@@ -1737,10 +1743,16 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     <div id="dash-view" class="card" role="tabpanel" aria-labelledby="dash-tab-overview">Loading...</div>
   </section>
 </div>
+<script src="/api/dashboard/social-studio.js"></script>
 <script>
 (function () {
   var PLATFORM_LIMITS = ${platformLimitsJson};
   var SITE_TITLE = ${JSON.stringify(siteTitle).replace(/<\//g, "<\\/")};
+  var AUTHOR_NAME = ${JSON.stringify(authorName).replace(/<\//g, "<\\/")};
+  var AUTHOR_HANDLE = ${JSON.stringify(authorHandle).replace(/<\//g, "<\\/")};
+  var AUTHOR_PHOTO_URL = ${JSON.stringify(authorPhotoUrl).replace(/<\//g, "<\\/")};
+  var SITE_URL = ${JSON.stringify(base).replace(/<\//g, "<\\/")};
+  var IS_DEMO = ${isDemo ? "true" : "false"};
   var root = document.getElementById("dashboard-root");
   var loginPanel = document.getElementById("login-panel");
   var appPanel = document.getElementById("app-panel");
@@ -1898,7 +1910,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "<div class=\\"card\\"><strong>Catalog</strong><p>" + esc(o.booksCount || 0) + " book(s) synced</p></div>" +
           "<div class=\\"card\\"><strong>Subscribers</strong><p>" + esc(o.subscribers.active) + " active / " + esc(o.subscribers.pending) + " pending</p></div>" +
           "<div class=\\"card\\"><strong>Newsletters</strong><p>" + esc(o.newsletters.queued) + " queued / " + esc(o.newsletters.sent) + " sent</p></div>" +
-          "<div class=\\"card\\"><strong>Social Queue</strong><p>" + esc(o.social.queued) + " queued / " + esc(o.social.posted) + " posted / " + esc(o.social.failed) + " failed</p></div>" +
+          "<div class=\\"card\\"><strong>Social Studio</strong><p>" + esc(o.social.queued) + " queued / " + esc(o.social.draft || 0) + " draft / " + esc(o.social.posted) + " posted / " + esc(o.social.failed) + " failed</p></div>" +
           "<div class=\\"card\\"><strong>Email &amp; Link Engagement</strong><p>" + esc(o.engagement ? o.engagement.opens : 0) + " opens / " + esc(o.engagement ? (o.engagement.clicks || o.engagement.linkClicks || 0) : 0) + " tracked clicks</p></div>" +
           "<div class=\\"card\\"><strong>Open Replies</strong><p>" + esc(o.replies.open) + " awaiting review</p></div>" +
           "</div>" +
@@ -2073,50 +2085,100 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               (stepsHtml || "<p class=\\"muted\\" style=\\"margin-top:0.65rem;\\">No steps configured yet.</p>") +
               "</div>";
           }).join("") || "<p class=\\"muted\\">No automation sequences configured yet.</p>");
-      } else if (tab === "social") {
-        var s = await api("/api/dashboard/social");
-        dashView.innerHTML = "<h2>Social Queue</h2>" +
-          "<form id=\\"social-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
-          "<h3>Queue Social Post</h3>" +
-          "<div style=\\"display:grid;gap:0.6rem;\\">" +
-          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;\\">" +
-          "<select name=\\"platform\\" id=\\"social-platform\\" aria-label=\\"Social platform\\" style=\\"padding:0.45rem;\\">" +
-          "<option value=\\"bluesky\\">bluesky (300)</option>" +
-          "<option value=\\"x\\">x (280)</option>" +
-          "<option value=\\"threads\\">threads (500)</option>" +
-          "<option value=\\"facebook\\">facebook (2000)</option>" +
-          "<option value=\\"instagram\\">instagram (2200)</option>" +
-          "</select>" +
-          "<span id=\\"social-counter\\" class=\\"muted\\" aria-live=\\"polite\\">0 / 300 characters</span>" +
-          "</div>" +
-          "<textarea name=\\"body\\" id=\\"social-body\\" aria-label=\\"Social post copy\\" rows=\\"3\\" placeholder=\\"Post copy (checked live against spoiler guard)...\\" required style=\\"padding:0.45rem;\\"></textarea>" +
-          "<div class=\\"dash-grid-3\\">" +
-          "<input name=\\"link_url\\" aria-label=\\"Optional link URL\\" placeholder=\\"link_url (optional)\\" style=\\"padding:0.45rem;\\">" +
-          "<input name=\\"media_url\\" aria-label=\\"Optional media URL\\" placeholder=\\"media_url (optional)\\" style=\\"padding:0.45rem;\\">" +
-          "<input name=\\"post_at\\" aria-label=\\"Scheduled publish timestamp UTC\\" value=\\"" + esc(utcNowIso()) + "\\" placeholder=\\"post_at UTC\\" style=\\"padding:0.45rem;\\">" +
-          "</div>" +
-          "<div><button class=\\"btn\\" type=\\"submit\\">Queue Post</button></div>" +
-          "<p id=\\"social-form-error\\" class=\\"muted\\" role=\\"alert\\" style=\\"color:var(--danger);margin:0;\\"></p>" +
-          "</div></form>" +
-          ((s.items || []).map(function (it) {
-            return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\">" +
-              "<div class=\\"muted\\">" + esc(it.platform) + " &middot; " + esc(it.status) + " &middot; " + esc(it.post_at) + "</div>" +
-              "<p>" + esc(it.body) + "</p>" +
-              (it.error ? "<p class=\\"muted\\" style=\\"color:var(--danger);\\">" + esc(it.error) + "</p>" : "") +
-              "<div style=\\"display:flex;gap:0.4rem;\\">" +
-              "<button class=\\"btn btn-sm\\" data-social-id=\\"" + esc(it.id) + "\\" data-status=\\"queued\\" type=\\"button\\">Queue</button>" +
-              "<button class=\\"btn btn-sm btn-outline\\" data-social-id=\\"" + esc(it.id) + "\\" data-status=\\"dismissed\\" type=\\"button\\">Dismiss</button>" +
-              "</div></div>";
-          }).join("") || "<p class=\\"muted\\">No social posts.</p>");
-        updateSocialCounter();
-      } else if (tab === "replies") {
-        var rp = await api("/api/dashboard/replies");
-        dashView.innerHTML = "<h2>Replies</h2>" + ((rp.items || []).map(function (it) {
-          return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\"><div class=\\"muted\\">" + esc(it.author_handle) + " &middot; " + esc(it.status) + "</div><p>" + esc(it.text) + "</p>" +
-            "<button class=\\"btn btn-sm\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"approve\\" type=\\"button\\">Approve</button> " +
-            "<button class=\\"btn btn-sm btn-outline\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"skip\\" type=\\"button\\">Skip</button> " +
-            "<button class=\\"btn btn-sm btn-outline\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"hold\\" type=\\"button\\">Hold</button></div>";
-        }).join("") || "<p class=\\"muted\\">No replies.</p>");
+      } else if (tab === "social" || tab === "replies") {
+        dashView.innerHTML = "<h2 class=\\"sr-only\\">Social Studio</h2><div id=\\"social-studio-host\\"><p class=\\"muted\\">Loading Social Studio...</p></div>";
+        var studioHost = document.getElementById("social-studio-host");
+        if (!window.PlotLintSocialStudio) {
+          throw new Error("Social Studio script is still loading. Please try again.");
+        }
+        await window.PlotLintSocialStudio.mount(studioHost, {
+          isDemo: IS_DEMO,
+          initialTab: tab === "replies" ? "inbox" : "compose",
+          siteTitle: SITE_TITLE,
+          authorName: AUTHOR_NAME,
+          authorHandle: AUTHOR_HANDLE,
+          avatarUrl: AUTHOR_PHOTO_URL,
+          siteUrl: SITE_URL,
+          platformLimits: PLATFORM_LIMITS,
+          loadState: async function () {
+            var res = await Promise.all([
+              api("/api/dashboard/social"),
+              api("/api/dashboard/replies"),
+              api("/api/dashboard/books"),
+              api("/api/dashboard/media").catch(function () { return { items: [] }; }),
+              api("/api/dashboard/settings").catch(function () { return { keys: [] }; })
+            ]);
+            return {
+              posts: res[0].items || [],
+              replies: res[1].items || [],
+              books: res[2].items || [],
+              media: res[3].items || [],
+              settings: res[4] || { keys: [] }
+            };
+          },
+          createPosts: function (payload) {
+            return api("/api/dashboard/social", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+          },
+          updatePost: function (id, payload) {
+            return api("/api/dashboard/social/" + encodeURIComponent(id), {
+              method: "PUT",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+          },
+          deletePost: function (id) {
+            return api("/api/dashboard/social/" + encodeURIComponent(id), {
+              method: "DELETE"
+            });
+          },
+          publishNow: function (id) {
+            return api("/api/dashboard/social/" + encodeURIComponent(id) + "/publish-now", {
+              method: "POST"
+            });
+          },
+          checkSpoilers: function (text) {
+            return api("/api/dashboard/spoiler-check", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text: text })
+            });
+          },
+          actionReply: function (id, payload) {
+            return api("/api/dashboard/replies/" + encodeURIComponent(id), {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+          },
+          uploadMedia: function (payload) {
+            return api("/api/dashboard/media", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+          },
+          saveChannels: function (values) {
+            return api("/api/dashboard/settings", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ values: values })
+            });
+          },
+          testConnection: function (platform) {
+            return api("/api/dashboard/social/test-connection", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ platform: platform })
+            });
+          },
+          onToast: function (msg, isErr) {
+            setStatus(msg, isErr);
+          }
+        });
       } else if (tab === "subscribers") {
         var subUrl = subscriberTagFilter
           ? "/api/dashboard/subscribers?tag=" + encodeURIComponent(subscriberTagFilter)
@@ -2183,7 +2245,18 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               "</div></div>";
           }).join("") || "<p class=\\"muted\\">No announcements.</p>");
       } else if (tab === "media") {
-        dashView.innerHTML = "<h2>Media Upload (R2)</h2>" +
+        var mRes = await api("/api/dashboard/media").catch(function () { return { items: [] }; });
+        var mItems = mRes.items || [];
+        dashView.innerHTML = "<h2>Media Library &amp; Upload (R2)</h2>" +
+          (mItems.length
+            ? "<div class=\\"ss-media-grid\\" style=\\"margin-bottom:1.25rem;\\">" + mItems.map(function (m) {
+                return "<div class=\\"ss-media-tile\\" style=\\"cursor:default;\\">" +
+                  "<img src=\\"" + esc(m.url) + "\\" alt=\\"" + esc(m.label || m.key) + "\\">" +
+                  "<strong style=\\"font-size:0.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;\\">" + esc(m.label || m.key) + "</strong>" +
+                  "<span class=\\"muted\\" style=\\"font-size:0.72rem;\\">" + esc(m.source || "r2") + "</span>" +
+                  "</div>";
+              }).join("") + "</div>"
+            : "<p class=\\"muted\\" style=\\"margin-bottom:1rem;\\">No stored images yet. Upload one below.</p>") +
           "<form id=\\"media-form\\" style=\\"display:grid;gap:0.65rem;max-width:480px;\\">" +
           "<input name=\\"key\\" id=\\"media-key\\" aria-label=\\"R2 object key\\" placeholder=\\"R2 key (e.g. covers/book-1.png)\\" required style=\\"padding:0.45rem;\\">" +
           "<input name=\\"content_type\\" id=\\"media-ct\\" aria-label=\\"MIME content type\\" placeholder=\\"Content-Type (e.g. image/png)\\" style=\\"padding:0.45rem;\\">" +
@@ -2682,6 +2755,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
             data_base64: btoa(bin)
           })
         });
+        await loadTab("media");
         var mr = document.getElementById("media-result");
         if (mr) mr.textContent = "Uploaded: " + resM.url;
         setStatus("Media uploaded: " + resM.url);
