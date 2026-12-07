@@ -43,6 +43,25 @@
         "reply_to": {"type": "string"}
       }
     },
+    "managed_email": {
+      "type": ["boolean", "object"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "from_name": {"type": "string"},
+        "from_email": {"type": "string"},
+        "reply_to": {"type": "string"}
+      }
+    },
+    "reader_magnet": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "asset_path": {"type": "string"},
+        "tag": {"type": "string"},
+        "cta_label": {"type": "string"}
+      }
+    },
     "platforms": {
       "type": "object",
       "properties": {

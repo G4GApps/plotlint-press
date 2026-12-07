@@ -9,6 +9,7 @@ import {
   sendConfiguredEmail,
   createBlueskySession,
 } from "./platforms.mjs";
+import { parseTagList, isMissingSchemaError } from "./public-routes.mjs";
 
 export const MAX_SENDS_PER_RUN = 40;
 
@@ -16,6 +17,12 @@ function addMinutesIso(iso, minutes) {
   const base = Date.parse(iso);
   const ms = Number.isNaN(base) ? Date.now() : base;
   return new Date(ms + minutes * 60_000).toISOString();
+}
+
+function addDaysIso(iso, days) {
+  const base = Date.parse(iso);
+  const ms = Number.isNaN(base) ? Date.now() : base;
+  return new Date(ms + Number(days || 0) * 86_400_000).toISOString();
 }
 
 function appendOpenPixel(html, siteUrl, newsletterId, subscriberId) {
@@ -140,14 +147,38 @@ async function processNewsletters(env, settings, nowIso) {
         .run();
     }
 
-    await env.DB.prepare(
-      `INSERT OR IGNORE INTO sends (newsletter_id, subscriber_id, email, status)
-       SELECT ?, id, email, 'queued'
-       FROM subscribers
-       WHERE status = 'active'`,
-    )
-      .bind(issue.id)
-      .run();
+    const targetTag = typeof issue.target_tag === "string" ? issue.target_tag.trim() : "";
+    if (targetTag) {
+      let activeSubs = [];
+      try {
+        const subRes = await env.DB.prepare(
+          "SELECT id, email, tags FROM subscribers WHERE status = 'active'",
+        ).all();
+        activeSubs = subRes?.results || [];
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        activeSubs = [];
+      }
+      const targetLower = targetTag.toLowerCase();
+      for (const sub of activeSubs) {
+        const subTags = parseTagList(sub.tags).map((t) => t.toLowerCase());
+        if (!subTags.includes(targetLower)) continue;
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO sends (newsletter_id, subscriber_id, email, status) VALUES (?, ?, ?, 'queued')",
+        )
+          .bind(issue.id, sub.id, sub.email)
+          .run();
+      }
+    } else {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO sends (newsletter_id, subscriber_id, email, status)
+         SELECT ?, id, email, 'queued'
+         FROM subscribers
+         WHERE status = 'active'`,
+      )
+        .bind(issue.id)
+        .run();
+    }
 
     const remainingBudget = MAX_SENDS_PER_RUN - emailsSent;
     const queuedRes = await env.DB.prepare(
@@ -287,16 +318,205 @@ async function pollBlueskyReplies(env, settings, nowIso) {
   }
 }
 
+export async function processAutomations(env, settings, nowIso = new Date().toISOString()) {
+  if (!env?.DB) {
+    return { automationsProcessed: 0, automationEmailsSent: 0, automationSpoilerBlocked: 0 };
+  }
+
+  let dueEnrollments = [];
+  try {
+    const dueRes = await env.DB.prepare(
+      `SELECT e.*, a.name AS automation_name, a.status AS automation_status,
+              sub.email, sub.status AS subscriber_status, sub.unsub_token
+       FROM automation_enrollments e
+       JOIN automations a ON a.id = e.automation_id
+       JOIN subscribers sub ON sub.id = e.subscriber_id
+       WHERE e.status = 'active'
+         AND e.next_send_at IS NOT NULL
+         AND e.next_send_at <= ?
+         AND a.status = 'active'
+       ORDER BY e.next_send_at ASC
+       LIMIT ?`,
+    )
+      .bind(nowIso, MAX_SENDS_PER_RUN)
+      .all();
+    dueEnrollments = dueRes?.results || [];
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { automationsProcessed: 0, automationEmailsSent: 0, automationSpoilerBlocked: 0 };
+    }
+    throw err;
+  }
+
+  const spoilerRules = await loadActiveSpoilerRules(env);
+  const siteUrl = String(env.SITE_URL || settings.site_url || "https://example.invalid").replace(/\/+$/, "");
+  const fromEmail = settings.from_email || env.FROM_EMAIL || "newsletter@example.invalid";
+  const fromName = settings.from_name || env.FROM_NAME || "PlotLint Press";
+  const replyTo = settings.reply_to || env.REPLY_TO || fromEmail;
+
+  let automationsProcessed = 0;
+  let automationEmailsSent = 0;
+  let automationSpoilerBlocked = 0;
+
+  for (const enrollment of dueEnrollments) {
+    automationsProcessed += 1;
+
+    if (enrollment.subscriber_status !== "active") {
+      await env.DB.prepare(
+        "UPDATE automation_enrollments SET status = 'canceled', next_send_at = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(nowIso, enrollment.id)
+        .run();
+      continue;
+    }
+
+    const step = await env.DB.prepare(
+      `SELECT * FROM automation_steps
+       WHERE automation_id = ? AND step_order > ?
+       ORDER BY step_order ASC
+       LIMIT 1`,
+    )
+      .bind(enrollment.automation_id, Number(enrollment.current_step || 0))
+      .first();
+
+    if (!step) {
+      await env.DB.prepare(
+        "UPDATE automation_enrollments SET status = 'completed', next_send_at = NULL, updated_at = ? WHERE id = ?",
+      )
+        .bind(nowIso, enrollment.id)
+        .run();
+      continue;
+    }
+
+    const spoilerText = `${step.subject || ""}\n${step.preheader || ""}\n${step.body_text || step.body_html || ""}`;
+    const hits = await checkDispatchSpoilers(spoilerText, env, spoilerRules);
+    if (hits.length > 0) {
+      automationSpoilerBlocked += 1;
+      await env.DB.prepare(
+        "UPDATE automation_enrollments SET status = 'paused', updated_at = ? WHERE id = ?",
+      )
+        .bind(nowIso, enrollment.id)
+        .run();
+      await env.DB.prepare(
+        "INSERT INTO events (type, subscriber_id, email, meta, created_at) VALUES ('spoiler_blocked', ?, ?, ?, ?)",
+      )
+        .bind(
+          enrollment.subscriber_id,
+          enrollment.email,
+          JSON.stringify({ automation_id: enrollment.automation_id, step_id: step.id, hits }),
+          nowIso,
+        )
+        .run();
+      continue;
+    }
+
+    const unsubUrl = enrollment.unsub_token
+      ? `${siteUrl}/unsubscribe?token=${encodeURIComponent(enrollment.unsub_token)}`
+      : `${siteUrl}/unsubscribe`;
+    const html = String(step.body_html || "").replace(/\{\{unsubscribe_url\}\}/g, unsubUrl);
+    const text = step.body_text
+      ? String(step.body_text).replace(/\{\{unsubscribe_url\}\}/g, unsubUrl)
+      : undefined;
+
+    try {
+      await sendConfiguredEmail(
+        {
+          to: enrollment.email,
+          fromEmail,
+          fromName,
+          replyTo,
+          subject: step.subject,
+          html,
+          text,
+          listUnsubscribe: `<${unsubUrl}>`,
+        },
+        settings,
+      );
+      automationEmailsSent += 1;
+
+      await env.DB.prepare(
+        "INSERT INTO events (type, subscriber_id, email, meta, created_at) VALUES ('automation_send', ?, ?, ?, ?)",
+      )
+        .bind(
+          enrollment.subscriber_id,
+          enrollment.email,
+          JSON.stringify({
+            automation_id: enrollment.automation_id,
+            step_id: step.id,
+            step_order: step.step_order,
+          }),
+          nowIso,
+        )
+        .run();
+
+      const nextStep = await env.DB.prepare(
+        `SELECT step_order, delay_days FROM automation_steps
+         WHERE automation_id = ? AND step_order > ?
+         ORDER BY step_order ASC
+         LIMIT 1`,
+      )
+        .bind(enrollment.automation_id, Number(step.step_order))
+        .first();
+
+      if (nextStep) {
+        const deltaDays = Math.max(0, Number(nextStep.delay_days || 0) - Number(step.delay_days || 0));
+        const nextSendAt = addDaysIso(nowIso, deltaDays);
+        await env.DB.prepare(
+          `UPDATE automation_enrollments
+           SET current_step = ?, next_send_at = ?, status = 'active', updated_at = ?
+           WHERE id = ?`,
+        )
+          .bind(step.step_order, nextSendAt, nowIso, enrollment.id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          `UPDATE automation_enrollments
+           SET current_step = ?, next_send_at = NULL, status = 'completed', updated_at = ?
+           WHERE id = ?`,
+        )
+          .bind(step.step_order, nowIso, enrollment.id)
+          .run();
+      }
+    } catch (err) {
+      const errMsg = err?.message || String(err);
+      if (isPermanentSendError(errMsg)) {
+        await env.DB.prepare(
+          "UPDATE automation_enrollments SET status = 'paused', updated_at = ? WHERE id = ?",
+        )
+          .bind(nowIso, enrollment.id)
+          .run();
+      } else {
+        const nextRetry = addMinutesIso(nowIso, 15);
+        await env.DB.prepare(
+          "UPDATE automation_enrollments SET next_send_at = ?, updated_at = ? WHERE id = ?",
+        )
+          .bind(nextRetry, nowIso, enrollment.id)
+          .run();
+      }
+    }
+  }
+
+  return { automationsProcessed, automationEmailsSent, automationSpoilerBlocked };
+}
+
 export async function runScheduled(env, nowIso = new Date().toISOString()) {
   const settings = await loadSettings(env);
   await refreshMetaTokens(env, settings, nowIso);
   const socialProcessed = await processSocialQueue(env, settings, nowIso);
   const { newslettersProcessed, emailsSent } = await processNewsletters(env, settings, nowIso);
+  const {
+    automationsProcessed,
+    automationEmailsSent,
+    automationSpoilerBlocked,
+  } = await processAutomations(env, settings, nowIso);
   const repliesFetched = await pollBlueskyReplies(env, settings, nowIso);
 
   return {
     newslettersProcessed,
     emailsSent,
+    automationsProcessed,
+    automationEmailsSent,
+    automationSpoilerBlocked,
     socialProcessed,
     repliesFetched,
   };

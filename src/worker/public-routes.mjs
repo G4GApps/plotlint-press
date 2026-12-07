@@ -11,6 +11,8 @@ import {
   renderStatusPage,
 } from "./templates.mjs";
 import { loadSettings, sendConfiguredEmail } from "./platforms.mjs";
+import { hmacSign, hmacVerify } from "../lib/crypto.mjs";
+import { escapeHtml } from "../lib/markdown.mjs";
 
 const GIF_1X1 = new Uint8Array([
   71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255, 33, 249, 4, 1, 0, 0, 0,
@@ -59,6 +61,125 @@ export function isDemoMode(env) {
   return String(env?.DEMO_MODE || "").toLowerCase() === "true";
 }
 
+function isTruthyFlag(val) {
+  if (val === true) return true;
+  const s = String(val || "").trim().toLowerCase();
+  return s === "true" || s === "1" || s === "yes";
+}
+
+export function getDownloadSecret(env) {
+  return env?.DOWNLOAD_SECRET || env?.SESSION_SECRET || env?.SETTINGS_KEY || env?.ADMIN_PASSWORD || "dev-secret";
+}
+
+export function parseTagList(raw) {
+  if (!raw) return [];
+  let items = [];
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) items = parsed;
+      } catch {
+        items = trimmed.split(",");
+      }
+    } else {
+      items = trimmed.split(",");
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    const tag = String(item || "").trim();
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
+
+export function mergeTagLists(existingRaw, addedRaw) {
+  return parseTagList([...parseTagList(existingRaw), ...parseTagList(addedRaw)]);
+}
+
+function addDaysIso(iso, days) {
+  const base = Date.parse(iso);
+  const ms = Number.isNaN(base) ? Date.now() : base;
+  return new Date(ms + Number(days || 0) * 86_400_000).toISOString();
+}
+
+export function isMissingSchemaError(err) {
+  const msg = String(err?.message || err || "").toLowerCase();
+  return msg.includes("no such column") || msg.includes("has no column named") || msg.includes("no such table");
+}
+
+export async function enrollSubscriberInAutomations(db, subscriberId, subscriberTags, nowIso) {
+  if (!db || !subscriberId) return 0;
+  const tagSet = new Set(parseTagList(subscriberTags).map((t) => t.toLowerCase()));
+  let automations = [];
+  try {
+    const res = await db.prepare("SELECT * FROM automations WHERE status = 'active'").all();
+    automations = res?.results || [];
+  } catch (err) {
+    if (isMissingSchemaError(err)) return 0;
+    throw err;
+  }
+
+  let enrolled = 0;
+  for (const auto of automations) {
+    const trigger = String(auto.trigger_tag ?? "*").trim().toLowerCase();
+    if (trigger && trigger !== "*" && !tagSet.has(trigger)) continue;
+
+    const firstStep = await db
+      .prepare(
+        "SELECT step_order, delay_days FROM automation_steps WHERE automation_id = ? ORDER BY step_order ASC LIMIT 1",
+      )
+      .bind(auto.id)
+      .first();
+    if (!firstStep) continue;
+
+    const nextSendAt = addDaysIso(nowIso, Number(firstStep.delay_days || 0));
+    const res = await db
+      .prepare(
+        `INSERT OR IGNORE INTO automation_enrollments
+         (automation_id, subscriber_id, current_step, next_send_at, status, created_at, updated_at)
+         VALUES (?, ?, 0, ?, 'active', ?, ?)`,
+      )
+      .bind(auto.id, subscriberId, nextSendAt, nowIso, nowIso)
+      .run();
+    if (Number(res?.meta?.changes || 0) > 0) enrolled += 1;
+  }
+  return enrolled;
+}
+
+const RETAILER_LABELS = {
+  kindle: "Amazon Kindle",
+  "amazon-kindle": "Amazon Kindle",
+  amazon: "Amazon",
+  "apple-books": "Apple Books",
+  apple: "Apple Books",
+  kobo: "Kobo",
+  bookshop: "Bookshop.org",
+  "bookshop-org": "Bookshop.org",
+  direct: "Direct Store",
+  "direct-store": "Direct Store",
+};
+
+function formatRetailerLabel(slug) {
+  const clean = String(slug || "").trim().toLowerCase();
+  if (RETAILER_LABELS[clean]) return RETAILER_LABELS[clean];
+  return clean
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ") || "Retailer";
+}
+
 export async function loadConfig(env, requestUrl) {
   let cfg = {};
   if (env?.PRESS_CONFIG) {
@@ -99,6 +220,23 @@ export async function loadConfig(env, requestUrl) {
     queryTheme && queryTheme !== configuredTheme ? themeDefaultAccent : cfg.accent_color || themeDefaultAccent;
   const authorPhoto = cfg?.author?.photo || cfg?.author_photo || env?.AUTHOR_PHOTO || "";
 
+  const rawMagnet = cfg?.reader_magnet && typeof cfg.reader_magnet === "object" ? cfg.reader_magnet : null;
+  const readerMagnet =
+    rawMagnet && (rawMagnet.title || rawMagnet.asset_path)
+      ? {
+          title: String(rawMagnet.title || ""),
+          description: String(rawMagnet.description || ""),
+          asset_path: String(rawMagnet.asset_path || ""),
+          tag: String(rawMagnet.tag || "reader-magnet"),
+          cta_label: String(rawMagnet.cta_label || "Send Me the Free Bonus"),
+        }
+      : null;
+
+  const managedEmail =
+    cfg?.managed_email !== undefined
+      ? cfg.managed_email
+      : Boolean(isTruthyFlag(env?.MANAGED_EMAIL) || (env?.RESEND_API_KEY && !isDemoMode(env)));
+
   return {
     schema_version: 1,
     site_url: cfg.site_url || env?.SITE_URL || origin,
@@ -114,6 +252,8 @@ export async function loadConfig(env, requestUrl) {
     demo_mode: isDemoMode(env),
     turnstile_site_key: String(env?.TURNSTILE_SITE_KEY || "").trim(),
     platforms: cfg?.platforms || {},
+    reader_magnet: readerMagnet,
+    managed_email: managedEmail,
     author: {
       name: authorName,
       slug: cfg?.author?.slug || "author",
@@ -187,7 +327,8 @@ function isHeadReadPath(path) {
     clean === "/robots.txt" ||
     clean === "/sitemap.xml" ||
     clean === "/api/announcements" ||
-    clean.startsWith("/media/")
+    clean.startsWith("/media/") ||
+    clean.startsWith("/demo-store/")
   );
 }
 
@@ -293,6 +434,163 @@ async function _handlePublicInner(request, env, ctx, method, url, path) {
 
   const config = await loadConfig(env, request.url);
   const announcements = await loadActiveAnnouncements(env, nowIso);
+
+  if (method === "GET" && path.startsWith("/demo-store/") && isDemoMode(env)) {
+    const rest = path.slice("/demo-store/".length);
+    const slashIdx = rest.indexOf("/");
+    if (slashIdx <= 0 || slashIdx === rest.length - 1) {
+      return htmlResponse(
+        renderStatusPage({
+          config,
+          heading: "Preview Not Found",
+          message: "Select a book and retailer from the catalog to preview store links.",
+          actionUrl: "/books",
+          actionLabel: "Browse All Books",
+          announcements,
+          canonicalPath: path,
+        }),
+        404,
+      );
+    }
+    const bookId = decodeURIComponent(rest.slice(0, slashIdx));
+    const retailerSlug = decodeURIComponent(rest.slice(slashIdx + 1));
+    const book = await env.DB.prepare("SELECT * FROM books_catalog WHERE book_id = ?").bind(bookId).first();
+    if (!book) {
+      return htmlResponse(
+        renderStatusPage({
+          config,
+          heading: "Book Not Found",
+          message: "We could not find that book in the catalog.",
+          actionUrl: "/books",
+          actionLabel: "Browse All Books",
+          announcements,
+          canonicalPath: path,
+        }),
+        404,
+      );
+    }
+    const retailerLabel = formatRetailerLabel(retailerSlug);
+    return htmlResponse(
+      renderStatusPage({
+        config,
+        heading: `${retailerLabel} — ${book.title}`,
+        message: `Demo preview for ${book.title} on ${retailerLabel}. On a live PlotLint Press author site, retailer and direct-store buttons route through tracked /c/ links to external bookstores or Stripe Payment Links and record click analytics in your dashboard.`,
+        actionUrl: `/books/${encodeURIComponent(book.book_id)}`,
+        actionLabel: `Back to ${book.title}`,
+        announcements,
+        canonicalPath: path,
+      }),
+    );
+  }
+
+  if (method === "GET" && path.startsWith("/download/")) {
+    const rawToken = decodeURIComponent(path.slice("/download/".length));
+    if (!rawToken) {
+      return htmlResponse(
+        renderStatusPage({
+          config,
+          heading: "Download Link Invalid",
+          message: "No download token was provided.",
+          announcements,
+          canonicalPath: path,
+        }),
+        403,
+      );
+    }
+
+    let assetPath = "";
+    let subscriberId = null;
+    if (rawToken === "demo-preview") {
+      if (!isDemoMode(env)) {
+        return htmlResponse(
+          renderStatusPage({
+            config,
+            heading: "Download Link Invalid",
+            message: "Demo preview downloads are only available in demo mode.",
+            announcements,
+            canonicalPath: path,
+          }),
+          403,
+        );
+      }
+      assetPath = String(config.reader_magnet?.asset_path || "").trim();
+    } else {
+      const verified = await hmacVerify(getDownloadSecret(env), rawToken);
+      let payload = null;
+      if (verified) {
+        try {
+          payload = JSON.parse(verified);
+        } catch {
+          payload = null;
+        }
+      }
+      if (!payload || !payload.path || !payload.exp || Number(payload.exp) < Date.now()) {
+        return htmlResponse(
+          renderStatusPage({
+            config,
+            heading: "Download Link Expired or Invalid",
+            message: "This download link has expired or is no longer valid. Resubscribe or request a fresh confirmation link.",
+            actionUrl: "/newsletter",
+            actionLabel: "Go to Newsletter",
+            announcements,
+            canonicalPath: path,
+          }),
+          403,
+        );
+      }
+      assetPath = String(payload.path).trim();
+      subscriberId = payload.sub ?? null;
+    }
+
+    const cleanKey = assetPath.replace(/^\/+/, "");
+    if (!cleanKey || cleanKey.split("/").some((seg) => seg === ".." || seg === "")) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    let fileBody = null;
+    let fileContentType = "";
+    if (env?.PUBLIC_MEDIA && typeof env.PUBLIC_MEDIA.get === "function") {
+      let obj = await env.PUBLIC_MEDIA.get(cleanKey);
+      if (!obj && cleanKey.startsWith("media/")) {
+        obj = await env.PUBLIC_MEDIA.get(cleanKey.slice("media/".length));
+      }
+      if (obj) {
+        fileBody = obj.body;
+        fileContentType = obj.httpMetadata?.contentType || "";
+      }
+    }
+
+    if (!fileBody && env?.ASSETS && typeof env.ASSETS.fetch === "function") {
+      const assetUrl = new URL("/" + cleanKey, url.origin);
+      const assetRes = await env.ASSETS.fetch(new Request(assetUrl.toString()));
+      if (assetRes.ok) {
+        fileBody = assetRes.body;
+        fileContentType = assetRes.headers.get("content-type") || "";
+      }
+    }
+
+    if (!fileBody) {
+      return new Response("Asset not found", { status: 404 });
+    }
+
+    if (!isDemoMode(env) && env?.DB) {
+      await env.DB.prepare(
+        "INSERT INTO events (type, subscriber_id, url, meta, created_at) VALUES ('download', ?, ?, ?, ?)",
+      )
+        .bind(subscriberId, "/" + cleanKey, JSON.stringify({ asset_path: cleanKey }), nowIso)
+        .run();
+    }
+
+    const filename = (cleanKey.split("/").pop() || "download").replace(/"/g, "");
+    return new Response(fileBody, {
+      status: 200,
+      headers: {
+        "content-type": fileContentType || guessContentType(cleanKey),
+        "content-disposition": `attachment; filename="${filename}"`,
+        "cache-control": "private, no-store",
+      },
+    });
+  }
 
   if (method === "GET" && path === "/") {
     const booksRes = await env.DB.prepare(
@@ -537,12 +835,15 @@ async function _handlePublicInner(request, env, ctx, method, url, path) {
       return jsonResponse({ ok: false, error: "Please enter a valid email address." }, 400);
     }
 
+    const requestedTags = mergeTagLists([], [body.tag, body.tags]);
+
     if (isDemoMode(env)) {
       return jsonResponse({
         ok: true,
         demo: true,
         status: "demo",
         message: "Demo mode: subscription simulated without storing or sending email.",
+        magnet_preview_url: config.reader_magnet?.asset_path ? "/download/demo-preview" : null,
       });
     }
 
@@ -580,34 +881,88 @@ async function _handlePublicInner(request, env, ctx, method, url, path) {
     const referer = request.headers.get("referer") || null;
 
     const existing = await env.DB.prepare("SELECT * FROM subscribers WHERE email = ?").bind(email).first();
+    let subId = existing?.id ?? null;
+    const mergedTags = mergeTagLists(existing?.tags, requestedTags);
+    const tagsJson = JSON.stringify(mergedTags);
+
     if (existing) {
       if (existing.status === "active") {
+        if (requestedTags.length > 0) {
+          try {
+            await env.DB.prepare("UPDATE subscribers SET tags = ? WHERE id = ?").bind(tagsJson, existing.id).run();
+          } catch (err) {
+            if (!isMissingSchemaError(err)) throw err;
+          }
+          await enrollSubscriberInAutomations(env.DB, existing.id, mergedTags, nowIso);
+        }
         return jsonResponse({ ok: true, status: "active" });
       }
-      await env.DB.prepare(
-        `UPDATE subscribers
-         SET status = ?, confirm_token = ?, unsub_token = COALESCE(unsub_token, ?),
-             confirmed_at = ?, ip = ?, user_agent = ?, referer = ?
-         WHERE id = ?`,
-      )
-        .bind(
-          status,
-          confirmToken,
-          unsubToken,
-          autoConfirm ? nowIso : null,
-          ip,
-          ua,
-          referer,
-          existing.id,
+      try {
+        await env.DB.prepare(
+          `UPDATE subscribers
+           SET status = ?, tags = ?, confirm_token = ?, unsub_token = COALESCE(unsub_token, ?),
+               confirmed_at = ?, ip = ?, user_agent = ?, referer = ?
+           WHERE id = ?`,
         )
-        .run();
+          .bind(
+            status,
+            tagsJson,
+            confirmToken,
+            unsubToken,
+            autoConfirm ? nowIso : null,
+            ip,
+            ua,
+            referer,
+            existing.id,
+          )
+          .run();
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        await env.DB.prepare(
+          `UPDATE subscribers
+           SET status = ?, confirm_token = ?, unsub_token = COALESCE(unsub_token, ?),
+               confirmed_at = ?, ip = ?, user_agent = ?, referer = ?
+           WHERE id = ?`,
+        )
+          .bind(
+            status,
+            confirmToken,
+            unsubToken,
+            autoConfirm ? nowIso : null,
+            ip,
+            ua,
+            referer,
+            existing.id,
+          )
+          .run();
+      }
     } else {
-      await env.DB.prepare(
-        `INSERT INTO subscribers (email, status, unsub_token, confirm_token, confirmed_at, ip, user_agent, referer, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(email, status, unsubToken, confirmToken, autoConfirm ? nowIso : null, ip, ua, referer, nowIso)
-        .run();
+      try {
+        const ins = await env.DB.prepare(
+          `INSERT INTO subscribers (email, status, tags, unsub_token, confirm_token, confirmed_at, ip, user_agent, referer, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(email, status, tagsJson, unsubToken, confirmToken, autoConfirm ? nowIso : null, ip, ua, referer, nowIso)
+          .run();
+        subId = ins?.meta?.last_row_id || null;
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        const ins = await env.DB.prepare(
+          `INSERT INTO subscribers (email, status, unsub_token, confirm_token, confirmed_at, ip, user_agent, referer, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(email, status, unsubToken, confirmToken, autoConfirm ? nowIso : null, ip, ua, referer, nowIso)
+          .run();
+        subId = ins?.meta?.last_row_id || null;
+      }
+      if (!subId) {
+        const created = await env.DB.prepare("SELECT id FROM subscribers WHERE email = ?").bind(email).first();
+        subId = created?.id ?? null;
+      }
+    }
+
+    if (autoConfirm && subId) {
+      await enrollSubscriberInAutomations(env.DB, subId, mergedTags, nowIso);
     }
 
     if (status === "pending" && confirmToken) {
@@ -665,11 +1020,56 @@ async function _handlePublicInner(request, env, ctx, method, url, path) {
       .bind(sub.id, sub.email, nowIso)
       .run();
 
+    const subTags = parseTagList(sub.tags);
+    await enrollSubscriberInAutomations(env.DB, sub.id, subTags, nowIso);
+
+    let extraHtml = "";
+    if (config.reader_magnet?.asset_path) {
+      const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+      const dlToken = await hmacSign(
+        getDownloadSecret(env),
+        JSON.stringify({ sub: sub.id, path: config.reader_magnet.asset_path, exp }),
+      );
+      const downloadPath = `/download/${encodeURIComponent(dlToken)}`;
+      const siteBase = String(config.site_url || url.origin).replace(/\/+$/, "");
+      const downloadUrl = `${siteBase}${downloadPath}`;
+      const magnetTitle = config.reader_magnet.title || "Your Free Subscriber Bonus";
+      const magnetDesc = config.reader_magnet.description || "";
+      const ctaLabel = config.reader_magnet.cta_label || "Download Your Copy";
+
+      extraHtml = `<div class="card" style="margin-top:1rem;">
+  <p style="margin-top:0;"><strong>${escapeHtml(magnetTitle)}</strong></p>
+  ${magnetDesc ? `<p class="muted">${escapeHtml(magnetDesc)}</p>` : ""}
+  <p style="margin-bottom:0;"><a class="btn" href="${escapeHtml(downloadPath)}">${escapeHtml(ctaLabel)}</a></p>
+</div>`;
+
+      try {
+        const settings = await loadSettings(env);
+        if (settings.ses_access_key_id || settings.resend_api_key) {
+          await sendConfiguredEmail(
+            {
+              to: sub.email,
+              fromEmail: settings.from_email || config.email.from_email,
+              fromName: settings.from_name || config.email.from_name,
+              replyTo: settings.reply_to || config.email.reply_to,
+              subject: `${magnetTitle} — Your Download Link`,
+              html: `<p>Welcome to ${escapeHtml(config.newsletter_name)}!</p><p>Here is your download link for <strong>${escapeHtml(magnetTitle)}</strong> (valid for 7 days): <a href="${escapeHtml(downloadUrl)}">${escapeHtml(downloadUrl)}</a></p>`,
+              text: `Welcome to ${config.newsletter_name}! Download ${magnetTitle} (valid 7 days): ${downloadUrl}`,
+            },
+            settings,
+          );
+        }
+      } catch {
+        // Welcome magnet email failure should not break confirmation response.
+      }
+    }
+
     return htmlResponse(
       renderStatusPage({
         config,
         heading: "Subscription Confirmed",
         message: `Thank you! ${sub.email} is now subscribed to ${config.newsletter_name}.`,
+        extraHtml,
         announcements,
       }),
     );

@@ -237,7 +237,9 @@ export function checkSite(siteDir) {
     { kind: "posts", dir: path.join(absSiteDir, "content", "posts") },
     { kind: "newsletters", dir: path.join(absSiteDir, "content", "newsletters") },
     { kind: "promos", dir: path.join(absSiteDir, "content", "promos") },
+    { kind: "automations", dir: path.join(absSiteDir, "content", "automations") },
   ];
+  const seenAutomationSteps = new Set();
 
   for (const { kind, dir } of sections) {
     for (const fullPath of collectMarkdownFiles(dir)) {
@@ -287,6 +289,57 @@ export function checkSite(siteDir) {
             file: relFile,
             code: "MISSING_FIELD",
             message: `Promo requires non-empty "social" array`,
+          });
+        }
+      } else if (kind === "automations") {
+        if (typeof data.automation !== "string" || !data.automation.trim()) {
+          errors.push({
+            file: relFile,
+            code: "MISSING_FIELD",
+            message: `Automation step requires non-empty "automation" field`,
+          });
+        }
+        if (typeof data.subject !== "string" || !data.subject.trim()) {
+          errors.push({
+            file: relFile,
+            code: "MISSING_FIELD",
+            message: `Automation step requires non-empty "subject" field`,
+          });
+        }
+        const stepOrder = Number(data.step_order);
+        if (!Number.isInteger(stepOrder) || stepOrder < 1) {
+          errors.push({
+            file: relFile,
+            code: "INVALID_FIELD",
+            message: `Automation step "step_order" must be an integer >= 1, got ${JSON.stringify(data.step_order)}`,
+          });
+        } else if (typeof data.automation === "string" && data.automation.trim()) {
+          const stepKey = `${data.automation.trim().toLowerCase()}#${stepOrder}`;
+          if (seenAutomationSteps.has(stepKey)) {
+            errors.push({
+              file: relFile,
+              code: "DUPLICATE_STEP_ORDER",
+              message: `Duplicate step_order ${stepOrder} for automation "${data.automation.trim()}"`,
+            });
+          } else {
+            seenAutomationSteps.add(stepKey);
+          }
+        }
+        if (data.delay_days !== undefined) {
+          const delayDays = Number(data.delay_days);
+          if (!Number.isInteger(delayDays) || delayDays < 0) {
+            errors.push({
+              file: relFile,
+              code: "INVALID_FIELD",
+              message: `Automation step "delay_days" must be an integer >= 0, got ${JSON.stringify(data.delay_days)}`,
+            });
+          }
+        }
+        if (data.status !== undefined && !["active", "paused", "draft"].includes(String(data.status).trim())) {
+          errors.push({
+            file: relFile,
+            code: "INVALID_FIELD",
+            message: `Automation step "status" must be "active", "paused", or "draft"`,
           });
         }
       }

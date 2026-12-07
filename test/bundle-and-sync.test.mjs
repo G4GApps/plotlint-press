@@ -358,6 +358,24 @@ test("checker & tokens: passes clean content and catches limits, bad ISO, unknow
   fs.writeFileSync(path.join(bundleDir, "bundle.json"), JSON.stringify(makeSyntheticBundle()));
   await importAuthorBundle(bundleDir, siteDir);
 
+  // Add valid automation steps
+  fs.mkdirSync(path.join(siteDir, "content/automations"), { recursive: true });
+  fs.writeFileSync(
+    path.join(siteDir, "content/automations/welcome-01.md"),
+    `---
+automation: "welcome-series"
+automation_name: "Welcome Series"
+trigger_tag: "reader-magnet"
+step_order: 1
+delay_days: 0
+subject: "Welcome to {{siteUrl}}"
+preheader: "Your prequel awaits"
+status: "active"
+---
+Enjoy [The Copper Compass]({{book:brass-harbor-1}}).
+`
+  );
+
   // Add clean newsletter & promo
   fs.writeFileSync(
     path.join(siteDir, "content/newsletters/may-dispatch.md"),
@@ -432,6 +450,26 @@ social:
   assert.ok(codes.has("PLATFORM_LIMIT_EXCEEDED"));
   assert.ok(codes.has("UNKNOWN_TOKEN"));
   assert.ok(codes.has("SPOILER_WALL_HIT"));
+
+  // Automation checker catches duplicate step_order, invalid delay_days, invalid status, and spoilers
+  fs.writeFileSync(
+    path.join(siteDir, "content/automations/bad-auto-1.md"),
+    `---
+automation: "welcome-series"
+step_order: 1
+delay_days: -1
+subject: "Spoiler leak: Dr. Alistair Fenwick"
+status: "bogus"
+---
+Body with {{unknownToken}}.
+`
+  );
+  const badAutoResult = checkSite(siteDir);
+  assert.equal(badAutoResult.ok, false);
+  assert.ok(badAutoResult.errors.some((e) => e.code === "DUPLICATE_STEP_ORDER"));
+  assert.ok(badAutoResult.errors.some((e) => e.code === "INVALID_FIELD" && e.message.includes("delay_days")));
+  assert.ok(badAutoResult.errors.some((e) => e.code === "INVALID_FIELD" && e.message.includes("status")));
+  assert.ok(badAutoResult.errors.some((e) => e.code === "SPOILER_WALL_HIT"));
   assert.ok(
     badResult.errors.some((e) => e.code === "PLATFORM_LIMIT_EXCEEDED" && e.message.includes("(x)"))
   );
@@ -491,6 +529,23 @@ social:
 `
   );
 
+  fs.mkdirSync(path.join(siteDir, "content/automations"), { recursive: true });
+  fs.writeFileSync(
+    path.join(siteDir, "content/automations/welcome-01.md"),
+    `---
+automation: "welcome-series"
+automation_name: "Welcome Series"
+trigger_tag: "reader-magnet"
+step_order: 1
+delay_days: 0
+subject: "Welcome to Brass Harbor"
+preheader: "Your bonus story"
+status: "active"
+---
+Here is your link to [The Copper Compass]({{book:brass-harbor-1}}).
+`
+  );
+
   assert.equal(sqlLiteral(null), "NULL");
   assert.equal(sqlLiteral(42), "42");
   assert.equal(sqlLiteral("O'Reilly"), "'O''Reilly'");
@@ -500,10 +555,16 @@ social:
   assert.equal(plan.posts.length, 1);
   assert.equal(plan.newsletters.length, 1);
   assert.equal(plan.socialPosts.length, 2);
+  assert.equal(plan.automations.length, 1);
+  assert.equal(plan.automationSteps.length, 1);
+  assert.equal(plan.links.length, 2);
   assert.equal(plan.settings.length, 1);
   assert.equal(plan.settings[0].key, "press_config");
   assert.equal(JSON.parse(plan.settings[0].value).author.name, "Nadia Thorne");
   assert.match(plan.sql, /INSERT INTO settings .*'press_config'/);
+  assert.match(plan.sql, /INSERT INTO links /);
+  assert.match(plan.sql, /INSERT INTO automations /);
+  assert.match(plan.sql, /INSERT INTO automation_steps /);
   assert.match(plan.sql, /ON CONFLICT\(id\) DO UPDATE SET/);
   assert.match(plan.sql, /WHERE social_posts\.status NOT IN \('posted','sent','dismissed'\)/);
 
@@ -511,7 +572,22 @@ social:
   t.after(() => db.close());
 
   const firstApply = await applySyncToD1(siteDir, db, "2026-05-01T10:00:00Z");
-  assert.deepEqual(firstApply, { books: 2, posts: 1, newsletters: 1, socialPosts: 2, settings: 1 });
+  assert.deepEqual(firstApply, {
+    books: 2,
+    posts: 1,
+    newsletters: 1,
+    socialPosts: 2,
+    automations: 1,
+    automationSteps: 1,
+    links: 2,
+    settings: 1,
+  });
+
+  // Verify auto-tracked links and preserved clicks on re-sync
+  const linkRow = await db.prepare("SELECT * FROM links WHERE id = ?").bind("brass-harbor-1-primary").first();
+  assert.equal(linkRow.target_url, "https://books.example/copper-compass");
+  assert.equal(linkRow.book_id, "brass-harbor-1");
+  await db.prepare("UPDATE links SET clicks = 7 WHERE id = ?").bind("brass-harbor-1-primary").run();
 
   // Verify press_config was synced into D1 settings table
   const syncedCfgRow = await db.prepare("SELECT key, value, hint FROM settings WHERE key = 'press_config'").first();
@@ -571,9 +647,12 @@ Welcome to **Dispatch One**!
 
   await applySyncToD1(siteDir, db, "2026-05-02T10:00:00Z");
 
-  // Counts stay idempotent
+  // Counts stay idempotent and link clicks preserved
   assert.equal(await db.prepare("SELECT COUNT(*) AS cnt FROM social_posts").first("cnt"), 2);
   assert.equal(await db.prepare("SELECT COUNT(*) AS cnt FROM newsletters").first("cnt"), 1);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS cnt FROM automations").first("cnt"), 1);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS cnt FROM automation_steps").first("cnt"), 1);
+  assert.equal(await db.prepare("SELECT clicks FROM links WHERE id = 'brass-harbor-1-primary'").first("clicks"), 7);
 
   // Already-posted row was NOT overwritten
   const xAfter = await db.prepare("SELECT status, body, remote_id FROM social_posts WHERE id = ?").bind(xRow.id).first();
@@ -599,7 +678,7 @@ Welcome to **Dispatch One**!
   assert.ok(allRes.results.some((r) => r.key === "press_config"));
 });
 
-test("schemas: canonical https://plotlint.com $id and press-config theme/author_photo fields", () => {
+test("schemas: canonical https://plotlint.com $id and press-config theme/author_photo/reader_magnet/managed_email fields", () => {
   const bundleSchema = JSON.parse(fs.readFileSync(path.resolve("schemas/author-bundle.v1.schema.json"), "utf8"));
   const pressSchema = JSON.parse(fs.readFileSync(path.resolve("schemas/press-config.v1.schema.json"), "utf8"));
   assert.equal(bundleSchema.$id, "https://plotlint.com/schemas/author-bundle.v1.schema.json");
@@ -607,4 +686,7 @@ test("schemas: canonical https://plotlint.com $id and press-config theme/author_
   assert.deepEqual(pressSchema.properties.theme.enum, ["editorial-paper", "coastal-slate", "midnight-ink"]);
   assert.deepEqual(pressSchema.properties.author_photo.type, ["string", "null"]);
   assert.equal(pressSchema.properties.$schema.type, "string");
+  assert.equal(pressSchema.properties.reader_magnet.type, "object");
+  assert.ok(pressSchema.properties.reader_magnet.properties.asset_path);
+  assert.ok(pressSchema.properties.managed_email);
 });

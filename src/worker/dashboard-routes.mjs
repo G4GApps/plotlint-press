@@ -2,7 +2,13 @@ import { encryptValue, hmacSign, hmacVerify } from "../lib/crypto.mjs";
 import { renderMarkdown, estimateReadTime } from "../lib/markdown.mjs";
 import { PLATFORM_LIMITS } from "../lib/tokens.mjs";
 import { renderDashboardHtml } from "./templates.mjs";
-import { loadConfig, isDemoMode } from "./public-routes.mjs";
+import {
+  loadConfig,
+  isDemoMode,
+  parseTagList,
+  enrollSubscriberInAutomations,
+  isMissingSchemaError,
+} from "./public-routes.mjs";
 import {
   loadSettings,
   loadActiveSpoilerRules,
@@ -362,15 +368,48 @@ export async function handleDashboardRequest(request, env, ctx) {
     const validStatuses = new Set(["planned", "drafting", "ready", "published"]);
     const nextStatus = validStatuses.has(body.status) ? body.status : existing.status;
     const nextBlurb = typeof body.blurb === "string" ? body.blurb.trim() : existing.blurb;
-    let nextStoreLinks = existing.store_links;
-    if (body.store_links && typeof body.store_links === "object" && !Array.isArray(body.store_links)) {
-      nextStoreLinks = JSON.stringify(body.store_links);
+
+    let storeLinksObj = {};
+    try {
+      storeLinksObj = JSON.parse(existing.store_links || "{}") || {};
+    } catch {
+      storeLinksObj = {};
     }
+    if (body.store_links && typeof body.store_links === "object" && !Array.isArray(body.store_links)) {
+      storeLinksObj = { ...body.store_links };
+    }
+    if (typeof body.price === "string") {
+      if (body.price.trim()) storeLinksObj.price = body.price.trim();
+      else delete storeLinksObj.price;
+    }
+    if (typeof body.formats === "string") {
+      if (body.formats.trim()) storeLinksObj.formats = body.formats.trim();
+      else delete storeLinksObj.formats;
+    }
+    const nextStoreLinks = JSON.stringify(storeLinksObj);
+
     await env.DB.prepare(
       "UPDATE books_catalog SET status = ?, blurb = ?, store_links = ?, updated_at = ? WHERE book_id = ?",
     )
       .bind(nextStatus, nextBlurb, nextStoreLinks, nowIso, bookId)
       .run();
+
+    for (const [label, rawUrl] of Object.entries(storeLinksObj)) {
+      if (typeof rawUrl === "string" && /^https?:\/\//i.test(rawUrl.trim())) {
+        const linkId = `${bookId}-${slugify(label) || "link"}`;
+        await env.DB.prepare(
+          `INSERT INTO links (id, target_url, book_id, label, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             target_url = excluded.target_url,
+             book_id = excluded.book_id,
+             label = excluded.label`,
+        )
+          .bind(linkId, rawUrl.trim(), bookId, String(label), nowIso)
+          .run();
+      }
+    }
+
     const updated = await env.DB.prepare("SELECT * FROM books_catalog WHERE book_id = ?")
       .bind(bookId)
       .first();
@@ -391,7 +430,16 @@ export async function handleDashboardRequest(request, env, ctx) {
       hint: savedMap.get(k)?.hint || "",
       updated_at: savedMap.get(k)?.updated_at || null,
     }));
-    return jsonResponse({ keys });
+    const config = await loadConfig(env, request.url);
+    const isFlagTrue = (v) =>
+      v === true || ["true", "1", "yes"].includes(String(v || "").trim().toLowerCase());
+    const managedEmail = Boolean(
+      isFlagTrue(env?.MANAGED_EMAIL) ||
+        (env?.RESEND_API_KEY && !demoMode) ||
+        config?.managed_email === true ||
+        config?.managed_email?.enabled === true,
+    );
+    return jsonResponse({ keys, managedEmail });
   }
 
   if (method === "POST" && path === "/api/dashboard/settings") {
@@ -680,10 +728,20 @@ export async function handleDashboardRequest(request, env, ctx) {
   }
 
   if (method === "GET" && path === "/api/dashboard/newsletters") {
-    const res = await env.DB.prepare(
-      "SELECT id, subject, preheader, body_html, body_text, send_at, status, sent_at, created_at, updated_at FROM newsletters ORDER BY send_at DESC LIMIT 100",
-    ).all();
-    return jsonResponse({ items: res?.results || [] });
+    let items = [];
+    try {
+      const res = await env.DB.prepare(
+        "SELECT id, subject, preheader, body_html, body_text, target_tag, send_at, status, sent_at, created_at, updated_at FROM newsletters ORDER BY send_at DESC LIMIT 100",
+      ).all();
+      items = res?.results || [];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      const res = await env.DB.prepare(
+        "SELECT id, subject, preheader, body_html, body_text, send_at, status, sent_at, created_at, updated_at FROM newsletters ORDER BY send_at DESC LIMIT 100",
+      ).all();
+      items = (res?.results || []).map((row) => ({ ...row, target_tag: null }));
+    }
+    return jsonResponse({ items });
   }
 
   if (method === "POST" && path === "/api/dashboard/newsletters") {
@@ -701,37 +759,68 @@ export async function handleDashboardRequest(request, env, ctx) {
         : typeof mdRaw === "string"
           ? mdRaw
           : null;
+    const targetTag = typeof body.target_tag === "string" && body.target_tag.trim() ? body.target_tag.trim() : null;
     const sendAt = String(body.send_at || nowIso).trim() || nowIso;
     const allowedStatuses = new Set(["draft", "queued", "canceled", "dismissed"]);
     const status = body.status && allowedStatuses.has(body.status) ? body.status : "queued";
 
-    await env.DB.prepare(
-      `INSERT INTO newsletters (id, subject, preheader, body_html, body_text, send_at, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         subject = excluded.subject,
-         preheader = excluded.preheader,
-         body_html = excluded.body_html,
-         body_text = excluded.body_text,
-         send_at = excluded.send_at,
-         status = excluded.status,
-         updated_at = excluded.updated_at`,
-    )
-      .bind(
-        id,
-        subject,
-        body.preheader || null,
-        bodyHtml,
-        bodyText,
-        sendAt,
-        status,
-        nowIso,
-        nowIso,
+    try {
+      await env.DB.prepare(
+        `INSERT INTO newsletters (id, subject, preheader, body_html, body_text, target_tag, send_at, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           subject = excluded.subject,
+           preheader = excluded.preheader,
+           body_html = excluded.body_html,
+           body_text = excluded.body_text,
+           target_tag = excluded.target_tag,
+           send_at = excluded.send_at,
+           status = excluded.status,
+           updated_at = excluded.updated_at`,
       )
-      .run();
+        .bind(
+          id,
+          subject,
+          body.preheader || null,
+          bodyHtml,
+          bodyText,
+          targetTag,
+          sendAt,
+          status,
+          nowIso,
+          nowIso,
+        )
+        .run();
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      await env.DB.prepare(
+        `INSERT INTO newsletters (id, subject, preheader, body_html, body_text, send_at, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           subject = excluded.subject,
+           preheader = excluded.preheader,
+           body_html = excluded.body_html,
+           body_text = excluded.body_text,
+           send_at = excluded.send_at,
+           status = excluded.status,
+           updated_at = excluded.updated_at`,
+      )
+        .bind(
+          id,
+          subject,
+          body.preheader || null,
+          bodyHtml,
+          bodyText,
+          sendAt,
+          status,
+          nowIso,
+          nowIso,
+        )
+        .run();
+    }
 
     const saved = await env.DB.prepare("SELECT * FROM newsletters WHERE id = ?").bind(id).first();
-    return jsonResponse({ ok: true, item: saved });
+    return jsonResponse({ ok: true, item: { target_tag: null, ...saved } });
   }
 
   if (
@@ -774,13 +863,298 @@ export async function handleDashboardRequest(request, env, ctx) {
   }
 
   if (method === "GET" && path === "/api/dashboard/subscribers") {
-    const res = await env.DB.prepare(
-      "SELECT id, email, status, confirmed_at, created_at FROM subscribers ORDER BY created_at DESC LIMIT 200",
-    ).all();
-    const items = (res?.results || []).map((row) =>
-      demoMode ? { ...row, email: maskEmail(row.email) } : row,
-    );
+    let rows = [];
+    try {
+      const res = await env.DB.prepare(
+        "SELECT id, email, status, tags, confirmed_at, created_at FROM subscribers ORDER BY created_at DESC LIMIT 200",
+      ).all();
+      rows = res?.results || [];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      const res = await env.DB.prepare(
+        "SELECT id, email, status, confirmed_at, created_at FROM subscribers ORDER BY created_at DESC LIMIT 200",
+      ).all();
+      rows = (res?.results || []).map((r) => ({ ...r, tags: "[]" }));
+    }
+    const tagFilter = String(url.searchParams.get("tag") || "").trim().toLowerCase();
+    let items = rows.map((row) => ({
+      ...row,
+      email: demoMode ? maskEmail(row.email) : row.email,
+      tags: parseTagList(row.tags),
+    }));
+    if (tagFilter) {
+      items = items.filter((row) => row.tags.some((t) => t.toLowerCase() === tagFilter));
+    }
     return jsonResponse({ items });
+  }
+
+  if (method === "POST" && path.startsWith("/api/dashboard/subscribers/")) {
+    const idParam = decodeURIComponent(path.slice("/api/dashboard/subscribers/".length));
+    const subId = /^\d+$/.test(idParam) ? Number(idParam) : idParam;
+    let existing = null;
+    try {
+      existing = await env.DB.prepare(
+        "SELECT id, email, status, tags, confirmed_at, created_at FROM subscribers WHERE id = ?",
+      )
+        .bind(subId)
+        .first();
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      existing = await env.DB.prepare(
+        "SELECT id, email, status, confirmed_at, created_at FROM subscribers WHERE id = ?",
+      )
+        .bind(subId)
+        .first();
+    }
+    if (!existing) {
+      return jsonResponse({ ok: false, error: "Subscriber not found" }, 404);
+    }
+
+    const body = await parseJsonBody(request);
+    let nextTags = parseTagList(existing.tags);
+    if (body.tags !== undefined) {
+      nextTags = parseTagList(body.tags);
+    } else {
+      if (body.add_tag) {
+        nextTags = parseTagList([...nextTags, ...parseTagList(body.add_tag)]);
+      }
+      if (body.remove_tag) {
+        const removeSet = new Set(parseTagList(body.remove_tag).map((t) => t.toLowerCase()));
+        nextTags = nextTags.filter((t) => !removeSet.has(t.toLowerCase()));
+      }
+    }
+
+    try {
+      await env.DB.prepare("UPDATE subscribers SET tags = ? WHERE id = ?")
+        .bind(JSON.stringify(nextTags), existing.id)
+        .run();
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+
+    if (existing.status === "active" && nextTags.length > 0) {
+      await enrollSubscriberInAutomations(env.DB, existing.id, nextTags, nowIso);
+    }
+
+    return jsonResponse({
+      ok: true,
+      item: {
+        id: existing.id,
+        email: demoMode ? maskEmail(existing.email) : existing.email,
+        status: existing.status,
+        tags: nextTags,
+        confirmed_at: existing.confirmed_at,
+        created_at: existing.created_at,
+      },
+    });
+  }
+
+  if (method === "GET" && path === "/api/dashboard/automations") {
+    try {
+      const autoRes = await env.DB.prepare(
+        "SELECT * FROM automations ORDER BY created_at ASC, id ASC",
+      ).all();
+      const stepsRes = await env.DB.prepare(
+        "SELECT * FROM automation_steps ORDER BY step_order ASC, created_at ASC",
+      ).all();
+      const enrollRes = await env.DB.prepare(
+        `SELECT automation_id,
+                COUNT(*) AS enrolled_count,
+                SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_count,
+                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count
+         FROM automation_enrollments
+         GROUP BY automation_id`,
+      ).all();
+
+      const stepsByAuto = new Map();
+      for (const s of stepsRes?.results || []) {
+        if (!stepsByAuto.has(s.automation_id)) stepsByAuto.set(s.automation_id, []);
+        stepsByAuto.get(s.automation_id).push(s);
+      }
+      const countsByAuto = new Map();
+      for (const c of enrollRes?.results || []) {
+        countsByAuto.set(c.automation_id, {
+          enrolled_count: Number(c.enrolled_count || 0),
+          active_count: Number(c.active_count || 0),
+          completed_count: Number(c.completed_count || 0),
+        });
+      }
+
+      const items = (autoRes?.results || []).map((a) => {
+        const counts = countsByAuto.get(a.id) || {
+          enrolled_count: 0,
+          active_count: 0,
+          completed_count: 0,
+        };
+        return {
+          ...a,
+          ...counts,
+          steps: stepsByAuto.get(a.id) || [],
+        };
+      });
+      return jsonResponse({ items });
+    } catch (err) {
+      if (isMissingSchemaError(err)) return jsonResponse({ items: [] });
+      throw err;
+    }
+  }
+
+  if (method === "POST" && path === "/api/dashboard/automations") {
+    const body = await parseJsonBody(request);
+    const rawName = String(body.name || body.automation || "").trim();
+    const id = String(body.id || "").trim() || slugify(rawName) || randomId("auto");
+    const existing = await env.DB.prepare("SELECT * FROM automations WHERE id = ?").bind(id).first();
+
+    const name = rawName || existing?.name || "";
+    if (!name) {
+      return jsonResponse({ ok: false, error: "Automation name is required" }, 400);
+    }
+
+    const allowedStatuses = new Set(["active", "paused", "draft"]);
+    const status =
+      body.status && allowedStatuses.has(String(body.status).trim())
+        ? String(body.status).trim()
+        : existing?.status || "active";
+    const triggerTag =
+      body.trigger_tag !== undefined
+        ? String(body.trigger_tag || "").trim() || "*"
+        : existing?.trigger_tag || "*";
+
+    const rawSteps = Array.isArray(body.steps)
+      ? body.steps
+      : typeof body.subject === "string" && body.subject.trim()
+        ? [body]
+        : [];
+
+    const existingStepsRes = await env.DB.prepare(
+      "SELECT * FROM automation_steps WHERE automation_id = ? ORDER BY step_order ASC",
+    )
+      .bind(id)
+      .all();
+    const existingSteps = existingStepsRes?.results || [];
+    let maxStepOrder = existingSteps.reduce((acc, s) => Math.max(acc, Number(s.step_order || 0)), 0);
+
+    const spoilerRules = await loadActiveSpoilerRules(env);
+    const preparedSteps = [];
+    for (const s of rawSteps) {
+      const subject = String(s.subject || "").trim();
+      if (!subject) {
+        return jsonResponse({ ok: false, error: "Automation step subject is required" }, 400);
+      }
+      const mdRaw = s.body_md ?? s.body_markdown ?? s.markdown;
+      const bodyHtml = typeof mdRaw === "string" ? renderMarkdown(mdRaw) : String(s.body_html || "");
+      const bodyText =
+        typeof s.body_text === "string"
+          ? s.body_text
+          : typeof mdRaw === "string"
+            ? mdRaw
+            : bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      const preheader = s.preheader ? String(s.preheader).trim() : null;
+
+      const checkText = `${subject}\n${preheader || ""}\n${bodyText || bodyHtml}`;
+      const hits = await checkDispatchSpoilers(checkText, env, spoilerRules);
+      if (hits.length > 0) {
+        return jsonResponse(
+          { ok: false, error: "Spoiler guard blocked this automation step.", hits },
+          400,
+        );
+      }
+
+      const stepOrder =
+        Number.isInteger(Number(s.step_order)) && Number(s.step_order) >= 1
+          ? Number(s.step_order)
+          : ++maxStepOrder;
+      const delayDays =
+        Number.isFinite(Number(s.delay_days)) && Number(s.delay_days) >= 0
+          ? Math.floor(Number(s.delay_days))
+          : 0;
+      const matchByOrder = existingSteps.find((ex) => Number(ex.step_order) === stepOrder);
+      const stepId =
+        String(s.step_id || s.id || "").trim() ||
+        matchByOrder?.id ||
+        `${id}-step-${stepOrder}`;
+
+      preparedSteps.push({
+        id: stepId,
+        automation_id: id,
+        step_order: stepOrder,
+        delay_days: delayDays,
+        subject,
+        preheader,
+        body_html: bodyHtml,
+        body_text: bodyText,
+      });
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO automations (id, name, trigger_tag, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         trigger_tag = excluded.trigger_tag,
+         status = excluded.status,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(id, name, triggerTag, status, existing?.created_at || nowIso, nowIso)
+      .run();
+
+    for (const st of preparedSteps) {
+      await env.DB.prepare(
+        `INSERT INTO automation_steps (id, automation_id, step_order, delay_days, subject, preheader, body_html, body_text, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           automation_id = excluded.automation_id,
+           step_order = excluded.step_order,
+           delay_days = excluded.delay_days,
+           subject = excluded.subject,
+           preheader = excluded.preheader,
+           body_html = excluded.body_html,
+           body_text = excluded.body_text,
+           updated_at = excluded.updated_at`,
+      )
+        .bind(
+          st.id,
+          st.automation_id,
+          st.step_order,
+          st.delay_days,
+          st.subject,
+          st.preheader,
+          st.body_html,
+          st.body_text,
+          nowIso,
+          nowIso,
+        )
+        .run();
+    }
+
+    const savedAuto = await env.DB.prepare("SELECT * FROM automations WHERE id = ?").bind(id).first();
+    const savedSteps =
+      (
+        await env.DB.prepare(
+          "SELECT * FROM automation_steps WHERE automation_id = ? ORDER BY step_order ASC",
+        )
+          .bind(id)
+          .all()
+      )?.results || [];
+    const enrollCounts = await env.DB.prepare(
+      `SELECT COUNT(*) AS enrolled_count,
+              SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_count,
+              SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count
+       FROM automation_enrollments WHERE automation_id = ?`,
+    )
+      .bind(id)
+      .first();
+
+    return jsonResponse({
+      ok: true,
+      item: {
+        ...savedAuto,
+        enrolled_count: Number(enrollCounts?.enrolled_count || 0),
+        active_count: Number(enrollCounts?.active_count || 0),
+        completed_count: Number(enrollCounts?.completed_count || 0),
+        steps: savedSteps,
+      },
+    });
   }
 
   if (method === "GET" && path === "/api/dashboard/replies") {

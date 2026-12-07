@@ -85,6 +85,52 @@ function resolveAccessibleAccent(rawAccent, theme) {
   return lum > 0.145 ? fallback : candidate;
 }
 
+function formatRetailerLabel(rawKey) {
+  const k = String(rawKey || "").trim();
+  const norm = k.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  if (norm === "amazon" || norm === "kindle" || norm === "amazon_kindle") return "Amazon Kindle";
+  if (norm === "apple" || norm === "apple_books" || norm === "ibooks") return "Apple Books";
+  if (norm === "kobo") return "Kobo";
+  if (norm === "bookshop" || norm === "bookshop_org") return "Bookshop.org";
+  if (norm === "direct" || norm === "direct_store" || norm === "direct_checkout" || norm === "payment_link") {
+    return "Direct Store";
+  }
+  return k;
+}
+
+function renderReaderMagnetCard(config, { idPrefix = "page", leadBook = null } = {}) {
+  const magnet = config?.reader_magnet;
+  if (!magnet || !magnet.title) return "";
+  const turnstileSiteKey = String(config?.turnstile_site_key || "").trim();
+  const excerptHref = leadBook ? `/books/${encodeURIComponent(leadBook.book_id)}#chapter-preview` : "/books";
+  const excerptLabel = leadBook
+    ? `Read Chapter 1 of ${leadBook.title} Free`
+    : "Browse Free Chapter 1 Excerpts";
+  const tagVal = String(magnet.tag || "reader-magnet").trim() || "reader-magnet";
+  const ctaLabel = String(magnet.cta_label || "Send Me the Free Bonus").trim();
+  const desc =
+    String(magnet.description || "").trim() ||
+    "Enter your email to confirm your subscription and unlock this bonus EPUB edition in your inbox.";
+
+  return `<section class="card magnet-card section" aria-labelledby="${escapeHtml(idPrefix)}-magnet-heading">
+  <div class="kicker">Free Subscriber Bonus &middot; Email-Gated EPUB</div>
+  <h2 id="${escapeHtml(idPrefix)}-magnet-heading">${escapeHtml(magnet.title)}</h2>
+  <p>${escapeHtml(desc)}</p>
+  <form id="${escapeHtml(idPrefix)}-magnet-form" class="subscribe-form magnet-subscribe-form" method="post" action="/api/subscribe">
+    <label class="sr-only" for="${escapeHtml(idPrefix)}-magnet-email">Email address for ${escapeHtml(magnet.title)}</label>
+    <input id="${escapeHtml(idPrefix)}-magnet-email" type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
+    <input type="hidden" name="tag" value="${escapeHtml(tagVal)}">
+    <div class="hp-field" aria-hidden="true">
+      <label>Company <input type="text" name="company" tabindex="-1" autocomplete="off"></label>
+    </div>
+    ${turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(turnstileSiteKey)}" style="flex-basis:100%;"></div>` : ""}
+    <button class="btn" type="submit">${escapeHtml(ctaLabel)}</button>
+  </form>
+  <p id="${escapeHtml(idPrefix)}-magnet-msg" class="muted" data-subscribe-msg role="status" aria-live="polite" style="margin-bottom:0.4rem;"></p>
+  <p class="muted" style="margin:0.35rem 0 0;">Prefer to preview in your browser first? <a href="${escapeHtml(excerptHref)}">${escapeHtml(excerptLabel)} &rarr;</a> (public excerpt, no email required).</p>
+</section>`;
+}
+
 export function renderLayout({
   config,
   title,
@@ -718,6 +764,52 @@ ${jsonLdScripts}
       color: var(--muted);
       font-style: italic;
     }
+    .magnet-card {
+      border-left: 4px solid var(--accent);
+      margin-top: 2rem;
+    }
+    .retailer-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-top: 1rem;
+    }
+    .badge-connected {
+      background: var(--sage-soft);
+      color: var(--sage);
+      border-color: var(--sage);
+    }
+    .tag-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+    }
+    details.card summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      min-height: 44px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    details.card summary::-webkit-details-marker { display: none; }
+    details.card summary > span:first-child { flex: 1; }
+    details.card summary::after {
+      content: "+";
+      font-weight: 700;
+      color: var(--muted);
+      margin-left: 0.35rem;
+    }
+    details.card[open] summary::after { content: "\\2212"; }
+    details.card[open] summary {
+      margin-bottom: 0.9rem;
+      padding-bottom: 0.65rem;
+      border-bottom: 1px solid var(--rule);
+    }
     @media (max-width: 760px) {
       .container { width: calc(100% - 2rem); }
       .nav-links { display: none; }
@@ -738,6 +830,7 @@ ${jsonLdScripts}
       .kicker { justify-content: center; }
       .hero-actions { justify-content: center; flex-direction: column; }
       .hero-actions .btn { width: 100%; }
+      .retailer-actions .btn { width: 100%; }
       .book-detail-grid { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
@@ -820,40 +913,58 @@ ${jsonLdScripts}
           }
         });
       }
-      var form = document.getElementById("footer-subscribe-form");
-      if (!form || !window.fetch) return;
-      var msg = document.getElementById("footer-subscribe-msg");
-      form.addEventListener("submit", function (e) {
-        e.preventDefault();
-        var data = new FormData(form);
-        var payload = {
-          email: data.get("email"),
-          company: data.get("company"),
-          turnstile_token: data.get("cf-turnstile-response") || ""
-        };
-        msg.textContent = "Sending...";
-        fetch("/api/subscribe", {
-          method: "POST",
-          headers: { "content-type": "application/json", "accept": "application/json" },
-          body: JSON.stringify(payload)
-        })
-          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
-          .then(function (res) {
-            if (!res.ok) {
-              msg.textContent = (res.body && res.body.error) || "Subscription failed.";
-            } else if (res.body && res.body.demo) {
-              msg.textContent = res.body.message || "Demo mode: subscription simulated.";
-            } else if (res.body.status === "active") {
-              msg.textContent = "You are subscribed.";
-              form.reset();
-            } else {
-              msg.textContent = "Check your inbox to confirm your subscription.";
-              form.reset();
-            }
+      var forms = document.querySelectorAll("form.subscribe-form");
+      if (!forms.length || !window.fetch) return;
+      forms.forEach(function (form) {
+        var msg =
+          (form.parentElement && form.parentElement.querySelector("[data-subscribe-msg]")) ||
+          document.getElementById("footer-subscribe-msg");
+        form.addEventListener("submit", function (e) {
+          e.preventDefault();
+          var data = new FormData(form);
+          var payload = {
+            email: data.get("email"),
+            company: data.get("company"),
+            turnstile_token: data.get("cf-turnstile-response") || ""
+          };
+          var tagVal = data.get("tag");
+          if (tagVal) payload.tag = String(tagVal);
+          if (msg) msg.textContent = "Sending...";
+          fetch("/api/subscribe", {
+            method: "POST",
+            headers: { "content-type": "application/json", "accept": "application/json" },
+            body: JSON.stringify(payload)
           })
-          .catch(function () {
-            msg.textContent = "Network error. Please try again.";
-          });
+            .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+            .then(function (res) {
+              if (!msg) return;
+              if (!res.ok) {
+                msg.textContent = (res.body && res.body.error) || "Subscription failed.";
+              } else if (res.body && res.body.demo) {
+                msg.textContent = res.body.message || "Demo mode: subscription simulated.";
+                if (res.body.magnet_preview_url) {
+                  msg.appendChild(document.createTextNode(" "));
+                  var lnk = document.createElement("a");
+                  lnk.href = String(res.body.magnet_preview_url);
+                  lnk.className = "btn btn-sm btn-outline";
+                  lnk.style.marginTop = "0.45rem";
+                  lnk.textContent = "Preview Bonus Download \u2192";
+                  msg.appendChild(lnk);
+                }
+              } else if (res.body.status === "active") {
+                msg.textContent = "You are subscribed.";
+                form.reset();
+              } else {
+                msg.textContent = payload.tag
+                  ? "Check your inbox to confirm your subscription and unlock your bonus."
+                  : "Check your inbox to confirm your subscription.";
+                form.reset();
+              }
+            })
+            .catch(function () {
+              if (msg) msg.textContent = "Network error. Please try again.";
+            });
+        });
       });
     })();
   </script>
@@ -938,8 +1049,11 @@ export function renderHomePage({ config, books = [], latestPosts = [], announcem
 </section>`
     : "";
 
+  const magnetCardHtml = renderReaderMagnetCard(config, { idPrefix: "home", leadBook });
+
   const content = `${authorBannerHtml}
 ${featuredBookHtml}
+${magnetCardHtml}
 <section class="section">
   <h2>Books</h2>
   ${booksHtml}
@@ -1062,7 +1176,16 @@ export function renderBooksPage({ config, books = [], announcements = [] }) {
 export function renderBookDetailPage({ config, book, seriesBooks = [], announcements = [] }) {
   const storeLinks = safeJsonParse(book.store_links, {});
   const artifacts = safeJsonParse(book.artifacts, {});
-  const linkEntries = Object.entries(storeLinks).filter(([, url]) => typeof url === "string" && url.trim());
+  const metaPrice = String(storeLinks?.price || book.price || "").trim();
+  const metaFormats = String(storeLinks?.formats || book.formats || "").trim();
+  const linkEntries = Object.entries(storeLinks || {}).filter(
+    ([key, url]) =>
+      key !== "price" &&
+      key !== "formats" &&
+      !key.startsWith("_") &&
+      typeof url === "string" &&
+      /^(https?:\/\/|\/)/i.test(url.trim()),
+  );
   const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
   const authorName = config?.author?.name || config?.site_title || "Author";
   const canonicalPath = `/books/${encodeURIComponent(book.book_id)}`;
@@ -1071,6 +1194,8 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
   if (book.word_count > 0) statsParts.push(`${book.word_count.toLocaleString("en-US")} words`);
   if (book.chapter_count > 0) statsParts.push(`${book.chapter_count} chapters`);
   if (book.scene_count > 0) statsParts.push(`${book.scene_count} scenes`);
+  if (metaFormats) statsParts.push(metaFormats);
+  if (metaPrice) statsParts.push(metaPrice);
 
   const sampleParagraphs = Array.isArray(artifacts.sample_excerpt)
     ? artifacts.sample_excerpt
@@ -1078,15 +1203,37 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
       ? artifacts.sample_excerpt.split(/\n{2,}/)
       : [];
 
-  const actionButtons = [];
-  for (const [label, url] of linkEntries) {
-    const isExternal = /^https?:\/\//i.test(url) && !url.includes("demo.plotlint.com");
-    actionButtons.push(
-      `<a class="btn" href="${escapeHtml(url)}"${isExternal ? ' rel="noopener noreferrer"' : ""}>${escapeHtml(label)}</a>`,
-    );
+  const retailerButtons = [];
+  if (linkEntries.length > 0) {
+    for (const [label, rawUrl] of linkEntries) {
+      const url = rawUrl.trim();
+      const displayLabel = formatRetailerLabel(label);
+      const isExternal = /^https?:\/\//i.test(url) && !url.includes("demo.plotlint.com");
+      retailerButtons.push(
+        `<a class="btn" href="${escapeHtml(url)}"${isExternal ? ' rel="noopener noreferrer"' : ""}>${escapeHtml(displayLabel)}</a>`,
+      );
+    }
+  } else if (config?.demo_mode && book.status === "published") {
+    const encodedId = encodeURIComponent(book.book_id);
+    const demoRetailers = [
+      ["kindle", "Kindle (Preview)"],
+      ["apple-books", "Apple Books (Preview)"],
+      ["kobo", "Kobo (Preview)"],
+      ["bookshop", "Bookshop.org (Preview)"],
+      ["direct", "Direct Store (Preview)"],
+    ];
+    for (const [slug, label] of demoRetailers) {
+      retailerButtons.push(
+        `<a class="btn btn-outline" href="/demo-store/${encodedId}/${slug}">${escapeHtml(label)}</a>`,
+      );
+    }
   }
+
+  const actionButtons = [...retailerButtons];
   if (sampleParagraphs.length && !linkEntries.some(([, u]) => String(u).includes("#chapter-preview"))) {
-    actionButtons.push(`<a class="btn" href="#chapter-preview">Read Chapter 1 Excerpt</a>`);
+    actionButtons.push(
+      `<a class="btn${retailerButtons.length ? " btn-outline" : ""}" href="#chapter-preview">Read Chapter 1 Excerpt</a>`,
+    );
   }
   if (artifacts.epub_path) {
     actionButtons.push(
@@ -1111,12 +1258,7 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
   ${statsParts.length ? `<p class="muted">${escapeHtml(statsParts.join(" · "))}</p>` : ""}
   ${
     actionButtons.length
-      ? `<div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-top:1rem;">${actionButtons.join("\n")}</div>`
-      : ""
-  }
-  ${
-    config?.demo_mode && linkEntries.length === 0 && book.status === "published"
-      ? `<p class="muted" style="margin-top:0.85rem;margin-bottom:0;">Demo edition: on your own PlotLint Press site, retailer and direct-store buy buttons (Amazon, Apple Books, Kobo, Bookshop.org, Payhip, or Shopify) render here automatically from <code>store_links</code> with <code>/c/</code> click tracking.</p>`
+      ? `<div class="retailer-actions">${actionButtons.join("\n")}</div>`
       : ""
   }
 </div>`;
@@ -1395,7 +1537,10 @@ export function renderNewsletterArchive({ config, issues = [], announcements = [
   const newsletterBlurb =
     config?.newsletter_blurb ||
     `Subscribe for reader dispatches, behind-the-scenes updates from ${authorName}, and advance notice before each new release.`;
-  const leadMagnetHtml = `<section class="card" style="margin-bottom:1.5rem;">
+  const magnetHtml = renderReaderMagnetCard(config, { idPrefix: "newsletter" });
+  const leadMagnetHtml =
+    magnetHtml ||
+    `<section class="card" style="margin-bottom:1.5rem;">
   <div class="kicker">Free Reader Dispatches &middot; Spoiler-Safe</div>
   <h2>Join ${escapeHtml(name)}</h2>
   <p>${escapeHtml(newsletterBlurb)}</p>
@@ -1556,7 +1701,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
       <div>
         <strong>Interactive Read-Only Admin Tour</strong>
-        <p class="muted" style="margin:0.25rem 0 0;">All 10 tabs below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Run Scheduler Dry-Run</strong> or test the <strong>Spoiler Guard Sandbox</strong> against active embargoed book rules. Database writes and real sends remain disabled.</p>
+        <p class="muted" style="margin:0.25rem 0 0;">All 11 tabs below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Run Scheduler Dry-Run</strong> or test the <strong>Spoiler Guard Sandbox</strong> against active embargoed book rules. Database writes and real sends remain disabled.</p>
       </div>
       <a class="btn btn-sm" href="https://plotlint.com/pricing">Launch Your Author Site &rarr;</a>
     </div>
@@ -1580,6 +1725,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       <button id="dash-tab-books" class="btn btn-sm btn-outline" data-tab="books" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Books</button>
       <button id="dash-tab-posts" class="btn btn-sm btn-outline" data-tab="posts" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Posts</button>
       <button id="dash-tab-newsletters" class="btn btn-sm btn-outline" data-tab="newsletters" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Newsletters</button>
+      <button id="dash-tab-automations" class="btn btn-sm btn-outline" data-tab="automations" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Automations</button>
       <button id="dash-tab-social" class="btn btn-sm btn-outline" data-tab="social" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Social Queue</button>
       <button id="dash-tab-replies" class="btn btn-sm btn-outline" data-tab="replies" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Replies</button>
       <button id="dash-tab-subscribers" class="btn btn-sm btn-outline" data-tab="subscribers" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Subscribers</button>
@@ -1604,6 +1750,69 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
   var activeTab = "overview";
   var cachedPosts = [];
   var cachedSpoilerRules = [];
+  var cachedAutomations = [];
+  var subscriberTagFilter = "";
+
+  var STANDARD_RETAILERS = [
+    { field: "link_amazon_kindle", key: "Amazon Kindle", label: "Amazon / Kindle", placeholder: "https://www.amazon.com/dp/...", aliases: ["amazon kindle", "amazon / kindle", "kindle", "amazon", "amazon-kindle", "amazon_kindle"] },
+    { field: "link_apple_books", key: "Apple Books", label: "Apple Books", placeholder: "https://books.apple.com/...", aliases: ["apple books", "apple", "apple-books", "apple_books", "ibooks"] },
+    { field: "link_kobo", key: "Kobo", label: "Kobo", placeholder: "https://www.kobo.com/...", aliases: ["kobo"] },
+    { field: "link_bookshop", key: "Bookshop.org", label: "Bookshop.org", placeholder: "https://bookshop.org/...", aliases: ["bookshop.org", "bookshop", "bookshop_org"] },
+    { field: "link_direct", key: "Direct Store", label: "Direct Checkout / Payment Link", placeholder: "https://buy.stripe.com/...", aliases: ["direct store", "direct checkout / payment link", "direct", "direct-store", "direct_store", "stripe", "payhip", "shopify"] }
+  ];
+
+  function pickStoreLink(sl, aliases) {
+    var keys = Object.keys(sl || {});
+    for (var i = 0; i < keys.length; i++) {
+      var lk = keys[i].toLowerCase().trim();
+      if (aliases.indexOf(lk) !== -1 && typeof sl[keys[i]] === "string") {
+        return sl[keys[i]];
+      }
+    }
+    return "";
+  }
+
+  function extractExtraStoreLinks(sl) {
+    var known = { price: true, formats: true };
+    STANDARD_RETAILERS.forEach(function (r) {
+      r.aliases.forEach(function (a) { known[a] = true; });
+    });
+    var extra = {};
+    Object.keys(sl || {}).forEach(function (k) {
+      if (!known[k.toLowerCase().trim()] && typeof sl[k] === "string" && sl[k].trim()) {
+        extra[k] = sl[k].trim();
+      }
+    });
+    return extra;
+  }
+
+  function renderSettingField(keyMap, keyName, labelText, placeholderText) {
+    var k = keyMap[keyName] || { key: keyName, secret: false, configured: false, hint: "" };
+    var sid = "setting-" + String(keyName).replace(/[^a-zA-Z0-9_-]/g, "_");
+    var hintText = k.hint ? " (saved: " + k.hint + ")" : (k.configured ? " (configured)" : "");
+    if (keyName === "email_provider") {
+      return "<div style=\\"margin-bottom:0.75rem;\\">" +
+        "<label class=\\"muted\\" for=\\"" + esc(sid) + "\\">" + esc(labelText) + esc(hintText) + "</label>" +
+        "<select id=\\"" + esc(sid) + "\\" name=\\"email_provider\\" style=\\"padding:0.45rem;margin-top:0.25rem;\\">" +
+        "<option value=\\"\\">Keep current" + (k.hint ? " (" + esc(k.hint) + ")" : "") + "</option>" +
+        "<option value=\\"resend\\">Resend (Recommended)</option>" +
+        "<option value=\\"ses\\">Amazon SES (High Volume)</option>" +
+        "</select></div>";
+    }
+    return "<div style=\\"margin-bottom:0.75rem;\\">" +
+      "<label class=\\"muted\\" for=\\"" + esc(sid) + "\\">" + esc(labelText) + esc(hintText) + "</label>" +
+      "<input id=\\"" + esc(sid) + "\\" type=\\"" + (k.secret ? "password" : "text") + "\\" name=\\"" + esc(keyName) + "\\" placeholder=\\"" + esc(placeholderText || "Leave blank to keep") + "\\" style=\\"padding:0.45rem;margin-top:0.25rem;\\">" +
+      "</div>";
+  }
+
+  function renderConnectionAccordion(title, isConnected, innerHtml, badgeLabel) {
+    var label = badgeLabel || (isConnected ? "Connected" : "Not configured");
+    var badgeCls = isConnected ? "badge badge-connected" : "badge";
+    return "<details class=\\"card\\" style=\\"margin-bottom:0.85rem;\\">" +
+      "<summary><span>" + esc(title) + "</span><span class=\\"" + badgeCls + "\\">" + esc(label) + "</span></summary>" +
+      "<div>" + innerHtml + "</div>" +
+      "</details>";
+  }
 
   function esc(v) {
     return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -1727,6 +1936,14 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
             if (art.epub_path) artParts.push("EPUB: " + art.epub_path);
             if (art.txt_path) artParts.push("TXT: " + art.txt_path);
             if (Array.isArray(art.sample_excerpt) && art.sample_excerpt.length) artParts.push("Auto Excerpt: " + art.sample_excerpt.length + " paragraphs");
+            var extraSl = extractExtraStoreLinks(sl);
+            var retailerInputsHtml = STANDARD_RETAILERS.map(function (r) {
+              var curVal = pickStoreLink(sl, r.aliases);
+              return "<label class=\\"muted\\">" + esc(r.label) +
+                " <input type=\\"url\\" name=\\"" + esc(r.field) + "\\" value=\\"" + esc(curVal) + "\\" placeholder=\\"" + esc(r.placeholder) + "\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>";
+            }).join("");
+            var metaPriceVal = sl.price || b.price || "";
+            var metaFormatsVal = sl.formats || b.formats || "";
             return "<form class=\\"card book-edit-form\\" data-book-id=\\"" + esc(b.book_id) + "\\" style=\\"margin-bottom:0.85rem;\\">" +
               "<div style=\\"display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;align-items:center;\\">" +
               "<strong>" + esc(b.series_title || b.series_slug) + " #" + esc(b.number) + ": " + esc(b.title) + "</strong>" +
@@ -1734,14 +1951,17 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               "</div>" +
               "<div class=\\"muted\\" style=\\"margin:0.3rem 0 0.6rem;\\">" + esc(b.word_count || 0) + " words &middot; " + esc(b.chapter_count || 0) + " chapters &middot; " + esc(b.scene_count || 0) + " scenes" + (artParts.length ? " &middot; " + esc(artParts.join(" | ")) : "") + "</div>" +
               (uniqTerms.length ? "<p class=\\"muted\\" style=\\"color:var(--danger);margin:0 0 0.6rem;\\">Spoiler Guard Terms: " + esc(uniqTerms.join(", ")) + "</p>" : "") +
-              "<div style=\\"display:grid;gap:0.5rem;\\">" +
-              "<label class=\\"muted\\">Blurb <textarea name=\\"blurb\\" rows=\\"2\\" style=\\"padding:0.45rem;\\">" + esc(b.blurb || "") + "</textarea></label>" +
-              "<div class=\\"dash-grid-2\\">" +
-              "<label class=\\"muted\\">Status <select name=\\"status\\" style=\\"padding:0.45rem;\\">" +
+              "<div style=\\"display:grid;gap:0.6rem;\\">" +
+              "<label class=\\"muted\\">Blurb <textarea name=\\"blurb\\" rows=\\"2\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\">" + esc(b.blurb || "") + "</textarea></label>" +
+              "<div class=\\"dash-grid-3\\">" +
+              "<label class=\\"muted\\">Status <select name=\\"status\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\">" +
               ["published", "ready", "drafting", "planned"].map(function (st) { return "<option value=\\"" + st + "\\"" + (b.status === st ? " selected" : "") + ">" + st + "</option>"; }).join("") +
               "</select></label>" +
-              "<label class=\\"muted\\">Store Links JSON <input name=\\"store_links\\" value=\\"" + esc(JSON.stringify(sl)) + "\\" style=\\"padding:0.45rem;\\"></label>" +
+              "<label class=\\"muted\\">Price (optional) <input type=\\"text\\" name=\\"meta_price\\" value=\\"" + esc(metaPriceVal) + "\\" placeholder=\\"e.g. $4.99\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
+              "<label class=\\"muted\\">Formats (optional) <input type=\\"text\\" name=\\"meta_formats\\" value=\\"" + esc(metaFormatsVal) + "\\" placeholder=\\"e.g. eBook, Paperback\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
               "</div>" +
+              "<div class=\\"dash-grid-2\\">" + retailerInputsHtml + "</div>" +
+              "<input type=\\"hidden\\" name=\\"extra_store_links\\" value=\\"" + esc(JSON.stringify(extraSl)) + "\\">" +
               "<div><button class=\\"btn btn-sm\\" type=\\"submit\\">Save Book Metadata</button> <a class=\\"btn btn-sm btn-outline\\" href=\\"/books/" + esc(b.book_id) + "\\">View Public Page</a></div>" +
               "</div></form>";
           }).join("") || "<p class=\\"muted\\">No books cataloged yet.</p>");
@@ -1783,9 +2003,10 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "<h3>Compose / Schedule Newsletter</h3>" +
           "<div style=\\"display:grid;gap:0.6rem;\\">" +
           "<input name=\\"subject\\" aria-label=\\"Newsletter subject line\\" placeholder=\\"Subject line\\" required style=\\"padding:0.45rem;\\">" +
-          "<div class=\\"dash-grid-2\\">" +
+          "<div class=\\"dash-grid-3\\">" +
           "<input name=\\"id\\" aria-label=\\"Newsletter issue ID\\" placeholder=\\"Issue ID (optional)\\" style=\\"padding:0.45rem;\\">" +
           "<input name=\\"preheader\\" aria-label=\\"Newsletter preheader\\" placeholder=\\"Preheader\\" style=\\"padding:0.45rem;\\">" +
+          "<input name=\\"target_tag\\" aria-label=\\"Target subscriber tag (optional)\\" placeholder=\\"Target Tag (blank = all active)\\" style=\\"padding:0.45rem;\\">" +
           "</div>" +
           "<textarea name=\\"body_md\\" aria-label=\\"Newsletter Markdown body\\" rows=\\"6\\" placeholder=\\"Markdown body ({{unsubscribe_url}} supported)...\\" style=\\"padding:0.45rem;\\"></textarea>" +
           "<div style=\\"display:flex;flex-wrap:wrap;gap:0.6rem;align-items:center;\\">" +
@@ -1796,12 +2017,62 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ((n.items || []).map(function (it) {
             return "<div class=\\"card\\" style=\\"margin-bottom:0.75rem;\\">" +
               "<strong>" + esc(it.subject) + "</strong> <span class=\\"badge\\">" + esc(it.status) + "</span>" +
+              " <span class=\\"badge\\">" + (it.target_tag ? "Tag: " + esc(it.target_tag) : "All active") + "</span>" +
               "<div class=\\"muted\\">" + esc(it.id) + " &middot; " + esc(it.send_at) + "</div>" +
               "<div style=\\"display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.5rem;align-items:center;\\">" +
               "<input type=\\"email\\" aria-label=\\"Test send email for " + esc(it.subject) + "\\" autocomplete=\\"email\\" data-test-email-for=\\"" + esc(it.id) + "\\" placeholder=\\"test@example.com\\" style=\\"padding:0.3rem 0.5rem;\\">" +
               "<button class=\\"btn btn-sm\\" data-test-send-id=\\"" + esc(it.id) + "\\" type=\\"button\\">Test Send</button>" +
               "</div></div>";
           }).join("") || "<p class=\\"muted\\">No newsletters.</p>");
+      } else if (tab === "automations") {
+        var au = await api("/api/dashboard/automations");
+        cachedAutomations = au.items || [];
+        dashView.innerHTML = "<h2>Automations &amp; Drip Sequences</h2>" +
+          "<form id=\\"automation-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
+          "<h3>Add / Update Drip Step</h3>" +
+          "<div style=\\"display:grid;gap:0.6rem;\\">" +
+          "<div class=\\"dash-grid-3\\">" +
+          "<label class=\\"muted\\">Sequence ID <input id=\\"auto-id\\" name=\\"automation\\" placeholder=\\"e.g. welcome-series\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
+          "<label class=\\"muted\\">Sequence Name <input id=\\"auto-name\\" name=\\"name\\" placeholder=\\"e.g. Welcome Reader Series\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
+          "<label class=\\"muted\\">Trigger Tag <input id=\\"auto-trigger\\" name=\\"trigger_tag\\" placeholder=\\"reader-magnet or *\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
+          "</div>" +
+          "<div class=\\"dash-grid-3\\">" +
+          "<label class=\\"muted\\">Status <select id=\\"auto-status\\" name=\\"status\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"><option value=\\"active\\">active</option><option value=\\"paused\\">paused</option><option value=\\"draft\\">draft</option></select></label>" +
+          "<label class=\\"muted\\">Step Order <input id=\\"auto-step-order\\" name=\\"step_order\\" type=\\"number\\" min=\\"1\\" value=\\"1\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
+          "<label class=\\"muted\\">Delay (Days) <input id=\\"auto-delay-days\\" name=\\"delay_days\\" type=\\"number\\" min=\\"0\\" value=\\"0\\" style=\\"padding:0.45rem;margin-top:0.2rem;\\"></label>" +
+          "</div>" +
+          "<input id=\\"auto-subject\\" name=\\"subject\\" aria-label=\\"Step email subject\\" placeholder=\\"Step email subject line\\" required style=\\"padding:0.45rem;\\">" +
+          "<input id=\\"auto-preheader\\" name=\\"preheader\\" aria-label=\\"Step email preheader\\" placeholder=\\"Preheader (optional)\\" style=\\"padding:0.45rem;\\">" +
+          "<textarea id=\\"auto-body-md\\" name=\\"body_md\\" aria-label=\\"Step email Markdown body\\" rows=\\"5\\" placeholder=\\"Step email Markdown body (checked against Spoiler Guard)...\\" style=\\"padding:0.45rem;\\"></textarea>" +
+          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.5rem;\\">" +
+          "<button class=\\"btn\\" type=\\"submit\\">Save Automation Step</button>" +
+          "<button class=\\"btn btn-outline\\" type=\\"button\\" id=\\"auto-reset-btn\\">Clear</button>" +
+          "</div>" +
+          "<p id=\\"automation-form-error\\" class=\\"muted\\" role=\\"alert\\" style=\\"color:var(--danger);margin:0;\\"></p>" +
+          "</div></form>" +
+          (cachedAutomations.map(function (seq) {
+            var steps = (seq.steps || []).slice().sort(function (a, b) { return (a.step_order || 0) - (b.step_order || 0); });
+            var stepsHtml = steps.map(function (st) {
+              return "<div class=\\"card\\" style=\\"margin-top:0.65rem;padding:1rem;\\">" +
+                "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.5rem;align-items:center;\\">" +
+                "<div><span class=\\"badge badge-connected\\">Day " + esc(st.delay_days != null ? st.delay_days : 0) + "</span> " +
+                "<span class=\\"badge\\">Step " + esc(st.step_order || 1) + "</span> " +
+                "<strong>" + esc(st.subject) + "</strong></div>" +
+                "</div>" +
+                (st.preheader ? "<p class=\\"muted\\" style=\\"margin:0.35rem 0 0;\\">" + esc(st.preheader) + "</p>" : "") +
+                (st.body_text || st.body_html ? "<details style=\\"margin-top:0.45rem;\\"><summary class=\\"muted\\" style=\\"cursor:pointer;min-height:44px;display:flex;align-items:center;\\">Preview email content</summary><div class=\\"muted\\" style=\\"white-space:pre-wrap;margin-top:0.4rem;\\">" + esc(st.body_text || st.body_html || "") + "</div></details>" : "") +
+                "</div>";
+            }).join("");
+            return "<div class=\\"card\\" style=\\"margin-bottom:0.85rem;\\">" +
+              "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.5rem;align-items:center;\\">" +
+              "<div><strong>" + esc(seq.name || seq.id) + "</strong> <span class=\\"badge\\">" + esc(seq.status || "active") + "</span> <span class=\\"badge\\">Trigger: " + esc(seq.trigger_tag || "*") + "</span></div>" +
+              "<div class=\\"tag-pills\\">" +
+              "<span class=\\"safe-pill\\" style=\\"margin-top:0;\\">" + esc(seq.enrolled_count || 0) + " enrolled (" + esc(seq.active_count || 0) + " active &middot; " + esc(seq.completed_count || 0) + " completed)</span>" +
+              "<button class=\\"btn btn-sm btn-outline\\" type=\\"button\\" data-add-step-auto=\\"" + esc(seq.id) + "\\">+ Add Step</button>" +
+              "</div></div>" +
+              (stepsHtml || "<p class=\\"muted\\" style=\\"margin-top:0.65rem;\\">No steps configured yet.</p>") +
+              "</div>";
+          }).join("") || "<p class=\\"muted\\">No automation sequences configured yet.</p>");
       } else if (tab === "social") {
         var s = await api("/api/dashboard/social");
         dashView.innerHTML = "<h2>Social Queue</h2>" +
@@ -1847,10 +2118,42 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
             "<button class=\\"btn btn-sm btn-outline\\" data-reply-id=\\"" + esc(it.id) + "\\" data-action=\\"hold\\" type=\\"button\\">Hold</button></div>";
         }).join("") || "<p class=\\"muted\\">No replies.</p>");
       } else if (tab === "subscribers") {
-        var sb = await api("/api/dashboard/subscribers");
-        dashView.innerHTML = "<h2>Subscribers</h2>" + ((sb.items || []).map(function (it) {
-          return "<div class=\\"muted\\" style=\\"padding:0.35rem 0;border-bottom:1px solid var(--rule);\\">" + esc(it.email) + " &middot; <span class=\\"badge\\">" + esc(it.status) + "</span></div>";
-        }).join("") || "<p class=\\"muted\\">No subscribers.</p>");
+        var subUrl = subscriberTagFilter
+          ? "/api/dashboard/subscribers?tag=" + encodeURIComponent(subscriberTagFilter)
+          : "/api/dashboard/subscribers";
+        var sb = await api(subUrl);
+        var subItems = sb.items || [];
+        var knownTags = [];
+        subItems.forEach(function (it) {
+          var tArr = Array.isArray(it.tags) ? it.tags : [];
+          tArr.forEach(function (tg) { if (tg && knownTags.indexOf(tg) === -1) knownTags.push(tg); });
+        });
+        dashView.innerHTML = "<h2>Subscribers</h2>" +
+          "<form id=\\"subscriber-filter-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
+          "<div style=\\"display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;\\">" +
+          "<input id=\\"sub-tag-filter\\" name=\\"tag\\" aria-label=\\"Filter subscribers by tag\\" value=\\"" + esc(subscriberTagFilter) + "\\" placeholder=\\"Filter by tag (e.g. reader-magnet)\\" style=\\"flex:1 1 220px;padding:0.45rem;\\">" +
+          "<button class=\\"btn btn-sm\\" type=\\"submit\\">Filter</button>" +
+          (subscriberTagFilter ? "<button class=\\"btn btn-sm btn-outline\\" id=\\"sub-filter-clear\\" type=\\"button\\">Clear Filter</button>" : "") +
+          "</div>" +
+          (knownTags.length ? "<div class=\\"tag-pills\\" style=\\"margin-top:0.65rem;\\"><span class=\\"muted\\">Quick filter:</span>" + knownTags.map(function (tg) {
+            var activeFilter = subscriberTagFilter === tg;
+            return "<button class=\\"btn btn-sm" + (activeFilter ? "" : " btn-outline") + "\\" type=\\"button\\" data-filter-tag=\\"" + esc(tg) + "\\">" + esc(tg) + "</button>";
+          }).join("") + "</div>" : "") +
+          "</form>" +
+          (subItems.map(function (it) {
+            var tagsArr = Array.isArray(it.tags) ? it.tags : [];
+            var pillsHtml = tagsArr.map(function (tg) {
+              return "<span class=\\"badge badge-connected\\">" + esc(tg) + "</span>";
+            }).join(" ");
+            return "<div class=\\"card\\" style=\\"margin-bottom:0.65rem;\\">" +
+              "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.5rem;align-items:center;\\">" +
+              "<div><strong>" + esc(it.email) + "</strong> <span class=\\"badge\\">" + esc(it.status) + "</span> " + pillsHtml + "</div>" +
+              "</div>" +
+              "<form class=\\"sub-tags-form\\" data-sub-id=\\"" + esc(it.id) + "\\" style=\\"display:flex;flex-wrap:wrap;gap:0.5rem;margin-top:0.6rem;align-items:center;\\">" +
+              "<input type=\\"text\\" name=\\"tags\\" aria-label=\\"Edit tags for " + esc(it.email) + "\\" value=\\"" + esc(tagsArr.join(", ")) + "\\" placeholder=\\"Comma-separated tags\\" style=\\"flex:1 1 220px;padding:0.4rem;\\">" +
+              "<button class=\\"btn btn-sm btn-outline\\" type=\\"submit\\">Save Tags</button>" +
+              "</form></div>";
+          }).join("") || "<p class=\\"muted\\">No subscribers" + (subscriberTagFilter ? " matching tag &ldquo;" + esc(subscriberTagFilter) + "&rdquo;" : "") + ".</p>");
       } else if (tab === "announcements") {
         var an = await api("/api/dashboard/announcements");
         dashView.innerHTML = "<h2>Announcements</h2>" +
@@ -1890,12 +2193,97 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "<p id=\\"media-result\\" class=\\"muted\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin-top:0.75rem;\\"></p>";
       } else if (tab === "settings") {
         var st = await api("/api/dashboard/settings");
-        dashView.innerHTML = "<h2>Encrypted Credentials & Settings</h2>" +
+        var keyMap = {};
+        (st.keys || []).forEach(function (k) { keyMap[k.key] = k; });
+        var hasKey = function (name) { return Boolean(keyMap[name] && keyMap[name].configured); };
+        var emailSectionHtml = "";
+        if (st.managedEmail) {
+          emailSectionHtml = "<div class=\\"card\\" style=\\"margin-bottom:0.85rem;border-left:4px solid var(--sage);\\">" +
+            "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.5rem;\\">" +
+            "<strong>Managed Email Active &mdash; Zero API keys required</strong>" +
+            "<span class=\\"safe-pill\\" style=\\"margin-top:0;\\">Connected</span>" +
+            "</div>" +
+            "<p class=\\"muted\\" style=\\"margin:0 0 0.85rem;\\">Transactional confirmations, reader magnet bonuses, and scheduled newsletters are handled automatically.</p>" +
+            "<div class=\\"dash-grid-3\\">" +
+            renderSettingField(keyMap, "from_name", "Sender Display Name", "Author Name") +
+            renderSettingField(keyMap, "from_email", "From Email (optional override)", "newsletter@yourdomain.com") +
+            renderSettingField(keyMap, "reply_to", "Reply-To Email", "hello@yourdomain.com") +
+            "</div>" +
+            renderConnectionAccordion(
+              "Advanced: Custom Email Provider Override (Optional)",
+              hasKey("resend_api_key") || (hasKey("ses_access_key_id") && hasKey("ses_secret_access_key")),
+              renderSettingField(keyMap, "email_provider", "Preferred Email Provider", "") +
+                renderSettingField(keyMap, "resend_api_key", "Resend API Key", "re_...") +
+                "<div class=\\"dash-grid-3\\">" +
+                renderSettingField(keyMap, "ses_access_key_id", "AWS SES Access Key ID", "AKIA...") +
+                renderSettingField(keyMap, "ses_secret_access_key", "AWS SES Secret Access Key", "Leave blank to keep") +
+                renderSettingField(keyMap, "ses_region", "AWS SES Region", "us-east-1") +
+                "</div>",
+              "Optional"
+            ) +
+            "</div>";
+        } else {
+          var resendConnected = hasKey("resend_api_key");
+          var sesConnected = hasKey("ses_access_key_id") && hasKey("ses_secret_access_key");
+          emailSectionHtml = "<div class=\\"card\\" style=\\"margin-bottom:0.85rem;\\">" +
+            "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.75rem;\\">" +
+            "<strong>Resend (Recommended &mdash; 1 API Key)</strong>" +
+            "<span class=\\"" + (resendConnected ? "badge badge-connected" : "badge") + "\\">" + (resendConnected ? "Connected" : "Not configured") + "</span>" +
+            "</div>" +
+            "<div class=\\"dash-grid-2\\">" +
+            renderSettingField(keyMap, "resend_api_key", "Resend API Key", "re_... (leave blank to keep)") +
+            renderSettingField(keyMap, "email_provider", "Active Email Provider", "") +
+            "</div>" +
+            "<div class=\\"dash-grid-3\\">" +
+            renderSettingField(keyMap, "from_email", "From Email", "author@yourdomain.com") +
+            renderSettingField(keyMap, "from_name", "From Name", "Author Name") +
+            renderSettingField(keyMap, "reply_to", "Reply-To Email", "hello@yourdomain.com") +
+            "</div>" +
+            renderConnectionAccordion(
+              "Advanced: Amazon SES (High Volume)",
+              sesConnected,
+              "<div class=\\"dash-grid-3\\">" +
+                renderSettingField(keyMap, "ses_access_key_id", "AWS Access Key ID", "AKIA...") +
+                renderSettingField(keyMap, "ses_secret_access_key", "AWS Secret Access Key", "Leave blank to keep") +
+                renderSettingField(keyMap, "ses_region", "AWS Region", "us-east-1") +
+                "</div>"
+            ) +
+            "</div>";
+        }
+
+        var blueskyHtml = "<div class=\\"dash-grid-2\\">" +
+          renderSettingField(keyMap, "bluesky_handle", "Bluesky Handle", "yourname.bsky.social") +
+          renderSettingField(keyMap, "bluesky_app_password", "Bluesky App Password", "xxxx-xxxx-xxxx-xxxx") +
+          "</div>";
+        var xHtml = "<div class=\\"dash-grid-2\\">" +
+          renderSettingField(keyMap, "x_api_key", "API Key (Consumer Key)", "Leave blank to keep") +
+          renderSettingField(keyMap, "x_api_secret", "API Secret (Consumer Secret)", "Leave blank to keep") +
+          renderSettingField(keyMap, "x_access_token", "Access Token", "Leave blank to keep") +
+          renderSettingField(keyMap, "x_access_secret", "Access Token Secret", "Leave blank to keep") +
+          "</div>";
+        var igHtml = renderSettingField(keyMap, "ig_user_id", "Instagram Business Account ID", "1784...") +
+          "<p class=\\"muted\\" style=\\"margin:0;\\">Uses the Meta Graph Access Token configured in the Facebook connection card below.</p>";
+        var fbHtml = "<div class=\\"dash-grid-2\\">" +
+          renderSettingField(keyMap, "meta_page_id", "Facebook Page ID", "Page ID") +
+          renderSettingField(keyMap, "meta_access_token", "Meta Graph Access Token", "Leave blank to keep") +
+          renderSettingField(keyMap, "meta_app_id", "Meta App ID (for token refresh)", "App ID") +
+          renderSettingField(keyMap, "meta_app_secret", "Meta App Secret (for token refresh)", "Leave blank to keep") +
+          "</div>";
+        var threadsHtml = "<div class=\\"dash-grid-2\\">" +
+          renderSettingField(keyMap, "threads_user_id", "Threads User ID", "Threads ID") +
+          renderSettingField(keyMap, "threads_access_token", "Threads Access Token", "Leave blank to keep") +
+          "</div>";
+
+        dashView.innerHTML = "<h2>Connections &amp; Settings</h2>" +
           "<form id=\\"settings-form\\">" +
-          (st.keys || []).map(function (k) {
-            var sid = "setting-" + String(k.key || "").replace(/[^a-zA-Z0-9_-]/g, "_");
-            return "<div style=\\"margin-bottom:0.65rem;\\"><label class=\\"muted\\" for=\\"" + esc(sid) + "\\">" + esc(k.key) + (k.hint ? " (saved: " + esc(k.hint) + ")" : "") + "</label><br><input id=\\"" + esc(sid) + "\\" type=\\"" + (k.secret ? "password" : "text") + "\\" name=\\"" + esc(k.key) + "\\" placeholder=\\"Leave blank to keep\\" style=\\"width:100%;padding:0.45rem;\\"></div>";
-          }).join("") +
+          "<h3>Email Delivery</h3>" +
+          emailSectionHtml +
+          "<h3>Social Channels</h3>" +
+          renderConnectionAccordion("Bluesky", hasKey("bluesky_handle") && hasKey("bluesky_app_password"), blueskyHtml) +
+          renderConnectionAccordion("X (Twitter)", hasKey("x_api_key") && hasKey("x_api_secret") && hasKey("x_access_token") && hasKey("x_access_secret"), xHtml) +
+          renderConnectionAccordion("Instagram", hasKey("ig_user_id") && hasKey("meta_access_token"), igHtml) +
+          renderConnectionAccordion("Facebook", hasKey("meta_page_id") && hasKey("meta_access_token"), fbHtml) +
+          renderConnectionAccordion("Threads", hasKey("threads_user_id") && hasKey("threads_access_token"), threadsHtml) +
           "<button class=\\"btn\\" type=\\"submit\\">Save Settings</button></form>";
       }
     } catch (e) {
@@ -2075,6 +2463,44 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       if (delAnn) {
         await api("/api/dashboard/announcements/" + encodeURIComponent(delAnn.getAttribute("data-delete-ann")), { method: "DELETE" });
         await loadTab("announcements");
+        return;
+      }
+      if (e.target && e.target.id === "auto-reset-btn") {
+        var af = document.getElementById("automation-form");
+        if (af) af.reset();
+        var ae = document.getElementById("automation-form-error");
+        if (ae) ae.textContent = "";
+        return;
+      }
+      var addStepBtn = e.target.closest("button[data-add-step-auto]");
+      if (addStepBtn) {
+        var autoId = addStepBtn.getAttribute("data-add-step-auto");
+        var seq = cachedAutomations.find(function (s) { return s.id === autoId; });
+        if (seq) {
+          var steps = seq.steps || [];
+          var nextOrder = steps.reduce(function (m, st) { return Math.max(m, Number(st.step_order || 0)); }, 0) + 1;
+          var lastDelay = steps.reduce(function (m, st) { return Math.max(m, Number(st.delay_days || 0)); }, 0);
+          document.getElementById("auto-id").value = seq.id || "";
+          document.getElementById("auto-name").value = seq.name || "";
+          document.getElementById("auto-trigger").value = seq.trigger_tag || "";
+          document.getElementById("auto-status").value = seq.status || "active";
+          document.getElementById("auto-step-order").value = String(nextOrder);
+          document.getElementById("auto-delay-days").value = String(steps.length ? lastDelay + 3 : 0);
+          var subjEl = document.getElementById("auto-subject");
+          if (subjEl) subjEl.focus();
+        }
+        return;
+      }
+      if (e.target && e.target.id === "sub-filter-clear") {
+        subscriberTagFilter = "";
+        await loadTab("subscribers");
+        return;
+      }
+      var tagFilterBtn = e.target.closest("button[data-filter-tag]");
+      if (tagFilterBtn) {
+        var clickedTag = tagFilterBtn.getAttribute("data-filter-tag") || "";
+        subscriberTagFilter = subscriberTagFilter === clickedTag ? "" : clickedTag;
+        await loadTab("subscribers");
       }
     } catch (err) {
       if (err.message !== "Unauthorized") setStatus(err.message, true);
@@ -2087,16 +2513,35 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       if (e.target && e.target.classList && e.target.classList.contains("book-edit-form")) {
         var bid = e.target.getAttribute("data-book-id");
         var fdB = new FormData(e.target);
-        var slParsed = {};
-        try { slParsed = JSON.parse(String(fdB.get("store_links") || "{}")); } catch (je) { slParsed = {}; }
+        var slObj = {};
+        try {
+          var extraRaw = String(fdB.get("extra_store_links") || "{}");
+          var extraObj = JSON.parse(extraRaw);
+          if (extraObj && typeof extraObj === "object" && !Array.isArray(extraObj)) {
+            Object.keys(extraObj).forEach(function (ek) {
+              if (typeof extraObj[ek] === "string" && extraObj[ek].trim()) slObj[ek] = extraObj[ek].trim();
+            });
+          }
+        } catch (je) {}
+        STANDARD_RETAILERS.forEach(function (r) {
+          var u = String(fdB.get(r.field) || "").trim();
+          if (u) slObj[r.key] = u;
+        });
+        var priceVal = String(fdB.get("meta_price") || "").trim();
+        var formatsVal = String(fdB.get("meta_formats") || "").trim();
+        if (priceVal) slObj.price = priceVal;
+        if (formatsVal) slObj.formats = formatsVal;
+        var bookPayload = {
+          status: String(fdB.get("status") || "published"),
+          blurb: String(fdB.get("blurb") || "").trim(),
+          store_links: slObj
+        };
+        if (priceVal) bookPayload.price = priceVal;
+        if (formatsVal) bookPayload.formats = formatsVal;
         await api("/api/dashboard/books/" + encodeURIComponent(bid), {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            status: String(fdB.get("status") || "published"),
-            blurb: String(fdB.get("blurb") || "").trim(),
-            store_links: slParsed
-          })
+          body: JSON.stringify(bookPayload)
         });
         await loadTab("books");
         setStatus("Book metadata saved.");
@@ -2125,6 +2570,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
         var payloadN = {
           subject: String(fdN.get("subject") || "").trim(),
           preheader: String(fdN.get("preheader") || "").trim() || null,
+          target_tag: String(fdN.get("target_tag") || "").trim() || null,
           body_md: String(fdN.get("body_md") || ""),
           send_at: String(fdN.get("send_at") || "").trim() || utcNowIso(),
           status: String(fdN.get("status") || "queued")
@@ -2138,6 +2584,48 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
         });
         await loadTab("newsletters");
         setStatus("Newsletter saved.");
+      } else if (e.target && e.target.id === "automation-form") {
+        var aErrEl = document.getElementById("automation-form-error");
+        if (aErrEl) aErrEl.textContent = "";
+        var fdAu = new FormData(e.target);
+        var payloadAu = {
+          automation: String(fdAu.get("automation") || "").trim() || undefined,
+          name: String(fdAu.get("name") || "").trim() || undefined,
+          trigger_tag: String(fdAu.get("trigger_tag") || "").trim() || "*",
+          status: String(fdAu.get("status") || "active"),
+          step_order: Number(fdAu.get("step_order") || 1),
+          delay_days: Number(fdAu.get("delay_days") || 0),
+          subject: String(fdAu.get("subject") || "").trim(),
+          preheader: String(fdAu.get("preheader") || "").trim() || null,
+          body_md: String(fdAu.get("body_md") || "")
+        };
+        try {
+          await api("/api/dashboard/automations", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payloadAu)
+          });
+          await loadTab("automations");
+          setStatus("Automation step saved.");
+        } catch (auErr) {
+          if (aErrEl) aErrEl.textContent = auErr.message;
+          else setStatus(auErr.message, true);
+        }
+      } else if (e.target && e.target.id === "subscriber-filter-form") {
+        var fdSf = new FormData(e.target);
+        subscriberTagFilter = String(fdSf.get("tag") || "").trim();
+        await loadTab("subscribers");
+      } else if (e.target && e.target.classList && e.target.classList.contains("sub-tags-form")) {
+        var subId = e.target.getAttribute("data-sub-id");
+        var fdStg = new FormData(e.target);
+        var tagsList = String(fdStg.get("tags") || "").split(",").map(function (t) { return t.trim(); }).filter(Boolean);
+        await api("/api/dashboard/subscribers/" + encodeURIComponent(subId), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tags: tagsList })
+        });
+        await loadTab("subscribers");
+        setStatus("Subscriber tags updated.");
       } else if (e.target && e.target.id === "social-form") {
         var errEl = document.getElementById("social-form-error");
         if (errEl) errEl.textContent = "";

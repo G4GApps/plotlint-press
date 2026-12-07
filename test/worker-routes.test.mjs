@@ -1184,3 +1184,396 @@ test("Dashboard CMS CRUD, spoiler guard, test-send, media upload, dry-run, and D
     db.close();
   }
 });
+
+test("reader magnet gated download, subscriber tags, automations API, store_links /c/ upsert, and /demo-store preview", async () => {
+  const db = new D1Memory();
+  const originalFetch = globalThis.fetch;
+  const r2Store = new Map();
+  const emailsSent = [];
+
+  try {
+    await seedCatalogAndContent(db);
+    r2Store.set("assets/prequel/midnight-tide.epub", {
+      data: new Uint8Array([80, 75, 3, 4]),
+      httpMetadata: { contentType: "application/epub+zip" },
+    });
+
+    // Seed a welcome automation matching tag 'reader-magnet'
+    const now = "2026-06-01T12:00:00.000Z";
+    await db
+      .prepare(
+        `INSERT INTO automations (id, name, trigger_tag, status, created_at, updated_at)
+         VALUES ('welcome-series', 'Welcome Series', 'reader-magnet', 'active', ?, ?)`,
+      )
+      .bind(now, now)
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO automation_steps (id, automation_id, step_order, delay_days, subject, preheader, body_html, body_text, created_at, updated_at)
+         VALUES ('w1', 'welcome-series', 1, 0, 'Welcome Aboard', 'Start here', '<p>Hello!</p>', 'Hello!', ?, ?)`,
+      )
+      .bind(now, now)
+      .run();
+
+    const env = makeEnv(db, {
+      ADMIN_TOKEN: "admin-bearer-secret",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_live_123",
+      MANAGED_EMAIL: "true",
+      SESSION_SECRET: "session-hmac-secret",
+      PRESS_CONFIG: JSON.stringify({
+        schema_version: 1,
+        site_url: "https://claravance.example",
+        site_title: "Clara Vance",
+        newsletter_name: "Harbor Dispatches",
+        managed_email: true,
+        reader_magnet: {
+          title: "The Midnight Tide (Prequel)",
+          description: "Free spoiler-free prequel EPUB.",
+          asset_path: "/assets/prequel/midnight-tide.epub",
+          tag: "reader-magnet",
+          cta_label: "Download Free EPUB",
+        },
+        author: { name: "Clara Vance", slug: "clara-vance" },
+      }),
+      PUBLIC_MEDIA: {
+        async get(key) {
+          const item = r2Store.get(key);
+          return item ? { body: item.data, httpMetadata: item.httpMetadata } : null;
+        },
+      },
+    });
+    const authHeaders = {
+      "content-type": "application/json",
+      authorization: "Bearer admin-bearer-secret",
+    };
+
+    // 1. /demo-store/:book_id/:retailer is 404 when not DEMO_MODE, 200 when DEMO_MODE=true
+    const nonDemoStoreRes = await worker.fetch(
+      new Request("https://claravance.example/demo-store/clockwork-almanac/kindle"),
+      env,
+      {},
+    );
+    assert.equal(nonDemoStoreRes.status, 404);
+
+    const demoEnv = { ...env, DEMO_MODE: "true" };
+    const demoStoreRes = await worker.fetch(
+      new Request("https://claravance.example/demo-store/clockwork-almanac/kindle"),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoStoreRes.status, 200);
+    const demoStoreHtml = await demoStoreRes.text();
+    assert.match(demoStoreHtml, /Amazon Kindle — The Clockwork Almanac/);
+    assert.match(demoStoreHtml, /href="\/books\/clockwork-almanac"/);
+
+    // 2. Demo subscribe returns magnet_preview_url and /download/demo-preview streams attachment
+    const demoSubRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "demo@example.com", tag: "reader-magnet" }),
+      }),
+      demoEnv,
+      {},
+    );
+    const demoSubJson = await demoSubRes.json();
+    assert.equal(demoSubJson.ok, true);
+    assert.equal(demoSubJson.demo, true);
+    assert.equal(demoSubJson.magnet_preview_url, "/download/demo-preview");
+
+    const demoDlRes = await worker.fetch(
+      new Request("https://claravance.example/download/demo-preview"),
+      demoEnv,
+      {},
+    );
+    assert.equal(demoDlRes.status, 200);
+    assert.match(demoDlRes.headers.get("content-disposition") || "", /attachment; filename="midnight-tide\.epub"/);
+
+    // Non-demo mode blocks demo-preview
+    const nonDemoDlRes = await worker.fetch(
+      new Request("https://claravance.example/download/demo-preview"),
+      env,
+      {},
+    );
+    assert.equal(nonDemoDlRes.status, 403);
+
+    // 3. Live subscribe with tag -> confirm -> enrolls automation -> signed /download/:token -> logs download
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url) === "https://api.resend.com/emails") {
+        emailsSent.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ id: `re-${emailsSent.length}` }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const subRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "magnet-reader@example.com", tag: "reader-magnet" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(subRes.status, 200);
+
+    const subRow = await db
+      .prepare("SELECT * FROM subscribers WHERE email = 'magnet-reader@example.com'")
+      .first();
+    assert.deepEqual(JSON.parse(subRow.tags), ["reader-magnet"]);
+
+    const confirmRes = await worker.fetch(
+      new Request(`https://claravance.example/confirm?token=${encodeURIComponent(subRow.confirm_token)}`),
+      env,
+      {},
+    );
+    assert.equal(confirmRes.status, 200);
+    const confirmHtml = await confirmRes.text();
+    const dlMatch = confirmHtml.match(/href="(\/download\/[^"]+)"/);
+    assert.ok(dlMatch, "Expected signed /download/:token CTA on /confirm page");
+    assert.ok(emailsSent.some((e) => e.subject.includes("The Midnight Tide (Prequel)")));
+
+    const enrollment = await db
+      .prepare("SELECT * FROM automation_enrollments WHERE subscriber_id = ?")
+      .bind(subRow.id)
+      .first();
+    assert.ok(enrollment);
+    assert.equal(enrollment.automation_id, "welcome-series");
+    assert.equal(enrollment.status, "active");
+
+    const dlRes = await worker.fetch(
+      new Request(`https://claravance.example${dlMatch[1]}`),
+      env,
+      {},
+    );
+    assert.equal(dlRes.status, 200);
+    assert.equal(dlRes.headers.get("content-type"), "application/epub+zip");
+    assert.match(dlRes.headers.get("content-disposition") || "", /attachment; filename="midnight-tide\.epub"/);
+
+    const dlEvt = await db
+      .prepare("SELECT * FROM events WHERE type = 'download' AND subscriber_id = ?")
+      .bind(subRow.id)
+      .first();
+    assert.ok(dlEvt);
+
+    // Invalid/tampered token -> 403
+    const badDlRes = await worker.fetch(
+      new Request("https://claravance.example/download/bad.token"),
+      env,
+      {},
+    );
+    assert.equal(badDlRes.status, 403);
+
+    // 4. Dashboard books save auto-upserts tracked /c/ links
+    const bookSaveRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/books/clockwork-almanac", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          status: "published",
+          store_links: {
+            "Amazon Kindle": "https://amazon.example/dp/B001",
+            "Bookshop.org": "https://bookshop.org/a/123",
+            price: "$4.99",
+            formats: "eBook, Paperback",
+          },
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(bookSaveRes.status, 200);
+
+    const kindleLink = await db
+      .prepare("SELECT * FROM links WHERE id = 'clockwork-almanac-amazon-kindle'")
+      .first();
+    assert.equal(kindleLink.target_url, "https://amazon.example/dp/B001");
+    assert.equal(kindleLink.label, "Amazon Kindle");
+    const priceLink = await db
+      .prepare("SELECT * FROM links WHERE id = 'clockwork-almanac-price'")
+      .first();
+    assert.equal(priceLink, null);
+
+    // 5. Dashboard automations GET/POST (with spoiler guard) + subscribers tag filter/edit + settings managedEmail
+    const autoListRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/automations", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(autoListRes.status, 200);
+    const autoListJson = await autoListRes.json();
+    assert.equal(autoListJson.items[0].enrolled_count, 1);
+
+    const autoSpoilerRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/automations", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: "welcome-series",
+          name: "Welcome Series",
+          step_order: 2,
+          delay_days: 3,
+          subject: "Meet Valen Thorn",
+          body_md: "Spoiler test",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(autoSpoilerRes.status, 400);
+
+    const autoAddStepRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/automations", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: "welcome-series",
+          name: "Welcome Series",
+          step_order: 2,
+          delay_days: 3,
+          subject: "Reading Order Guide",
+          body_md: "Start with Book 1!",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(autoAddStepRes.status, 200);
+    const autoUpdated = (await autoAddStepRes.json()).item;
+    assert.equal(autoUpdated.steps.length, 2);
+
+    const subTagEditRes = await worker.fetch(
+      new Request(`https://claravance.example/api/dashboard/subscribers/${subRow.id}`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ tags: ["reader-magnet", "arc-team"] }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(subTagEditRes.status, 200);
+    assert.deepEqual((await subTagEditRes.json()).item.tags, ["reader-magnet", "arc-team"]);
+
+    const subFilterRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/subscribers?tag=arc-team", {
+        headers: authHeaders,
+      }),
+      env,
+      {},
+    );
+    assert.equal(subFilterRes.status, 200);
+    const subFilterItems = (await subFilterRes.json()).items;
+    assert.equal(subFilterItems.length, 1);
+    assert.equal(subFilterItems[0].email, "magnet-reader@example.com");
+
+    const nlTagRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/newsletters", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: "nl-arc",
+          subject: "ARC Team Update",
+          target_tag: "arc-team",
+          body_md: "ARC copies are ready!",
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(nlTagRes.status, 200);
+    assert.equal((await nlTagRes.json()).item.target_tag, "arc-team");
+
+    const settingsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(settingsRes.status, 200);
+    assert.equal((await settingsRes.json()).managedEmail, true);
+
+    const demoSettingsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings"),
+      { ...demoEnv, MANAGED_EMAIL: "", PRESS_CONFIG: undefined },
+      {},
+    );
+    assert.equal((await demoSettingsRes.json()).managedEmail, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test("safe runtime fallback on unmigrated DB without subscribers.tags, newsletters.target_tag, or automations tables", async () => {
+  const db = new D1Memory({ skipSchema: true });
+  try {
+    await db.exec(`
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, hint TEXT, updated_at TEXT NOT NULL);
+      CREATE TABLE admin_sessions (token TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+      CREATE TABLE books_catalog (book_id TEXT PRIMARY KEY, series_slug TEXT NOT NULL, series_title TEXT, number INTEGER NOT NULL, title TEXT NOT NULL, subtitle TEXT, status TEXT NOT NULL DEFAULT 'planned', blurb TEXT, cover_path TEXT, word_count INTEGER NOT NULL DEFAULT 0, scene_count INTEGER NOT NULL DEFAULT 0, chapter_count INTEGER NOT NULL DEFAULT 0, store_links TEXT NOT NULL DEFAULT '{}', artifacts TEXT NOT NULL DEFAULT '{}', spoiler_guard TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+      CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, dek TEXT, category TEXT, accent TEXT, excerpt TEXT, body_html TEXT NOT NULL, read_time TEXT, tags TEXT, hero_caption TEXT, hero_image TEXT, featured INTEGER NOT NULL DEFAULT 0, publish_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'published', source_path TEXT, content_hash TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE subscribers (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'pending', unsub_token TEXT, confirm_token TEXT, confirmed_at TEXT, ip TEXT, user_agent TEXT, referer TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE newsletters (id TEXT PRIMARY KEY, subject TEXT NOT NULL, preheader TEXT, body_html TEXT NOT NULL, body_text TEXT, send_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', source_path TEXT, content_hash TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, sent_at TEXT);
+      CREATE TABLE sends (id INTEGER PRIMARY KEY AUTOINCREMENT, newsletter_id TEXT NOT NULL, subscriber_id INTEGER NOT NULL, email TEXT NOT NULL, ses_message_id TEXT, status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_retry_at TEXT, sent_at TEXT, error TEXT, UNIQUE(newsletter_id, subscriber_id));
+      CREATE TABLE social_posts (id TEXT PRIMARY KEY, platform TEXT NOT NULL, body TEXT NOT NULL, link_url TEXT, media_url TEXT, media_type TEXT, container_id TEXT, post_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_retry_at TEXT, newsletter_id TEXT, remote_id TEXT, source_path TEXT, content_hash TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, posted_at TEXT, error TEXT);
+      CREATE TABLE social_replies (id TEXT PRIMARY KEY, platform TEXT NOT NULL DEFAULT 'bluesky', cid TEXT NOT NULL, reason TEXT, author_did TEXT, author_handle TEXT, author_name TEXT, author_bio TEXT, text TEXT, root_uri TEXT, root_cid TEXT, context TEXT, thread TEXT, answered_by_her INTEGER NOT NULL DEFAULT 0, received_at TEXT, status TEXT NOT NULL DEFAULT 'new', reply_text TEXT, decision_note TEXT, review TEXT, decided_by TEXT, decided_at TEXT, remote_id TEXT, posted_at TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE announcements (id TEXT PRIMARY KEY, eyebrow TEXT, title TEXT NOT NULL, body TEXT, cta_label TEXT, cta_url TEXT, starts_at TEXT NOT NULL, ends_at TEXT, is_active INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE links (id TEXT PRIMARY KEY, target_url TEXT NOT NULL, book_id TEXT, label TEXT, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+      CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, newsletter_id TEXT, subscriber_id INTEGER, email TEXT, url TEXT, ses_message_id TEXT, meta TEXT, created_at TEXT NOT NULL);
+    `);
+
+    const env = makeEnv(db, { ADMIN_TOKEN: "admin-secret" });
+    const authHeaders = { "content-type": "application/json", authorization: "Bearer admin-secret" };
+
+    const subRes = await worker.fetch(
+      new Request("https://claravance.example/api/subscribe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "legacy@example.com", tag: "reader-magnet" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(subRes.status, 200);
+
+    const subRow = await db.prepare("SELECT * FROM subscribers WHERE email = 'legacy@example.com'").first();
+    const confirmRes = await worker.fetch(
+      new Request(`https://claravance.example/confirm?token=${encodeURIComponent(subRow.confirm_token)}`),
+      env,
+      {},
+    );
+    assert.equal(confirmRes.status, 200);
+
+    const dashSubsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/subscribers", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(dashSubsRes.status, 200);
+    assert.deepEqual((await dashSubsRes.json()).items[0].tags, []);
+
+    const dashNlCreate = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/newsletters", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ subject: "Legacy Issue", body_md: "Hi", target_tag: "vip" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(dashNlCreate.status, 200);
+
+    const dashAutoRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/automations", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(dashAutoRes.status, 200);
+    assert.deepEqual((await dashAutoRes.json()).items, []);
+  } finally {
+    db.close();
+  }
+});

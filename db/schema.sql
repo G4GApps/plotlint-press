@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS subscribers (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   email         TEXT NOT NULL UNIQUE,
   status        TEXT NOT NULL DEFAULT 'pending', -- pending | active | unsubscribed | bounced | complained
+  tags          TEXT NOT NULL DEFAULT '[]',
   unsub_token   TEXT,
   confirm_token TEXT,
   confirmed_at  TEXT,
@@ -76,6 +77,7 @@ CREATE TABLE IF NOT EXISTS newsletters (
   preheader     TEXT,
   body_html     TEXT NOT NULL,
   body_text     TEXT,
+  target_tag    TEXT,
   send_at       TEXT NOT NULL,
   status        TEXT NOT NULL DEFAULT 'queued', -- draft | queued | sending | sent | canceled | dismissed
   source_path   TEXT,
@@ -216,3 +218,40 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
   is_archived     INTEGER NOT NULL DEFAULT 0,
   received_at     TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS automations (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  trigger_tag TEXT NOT NULL DEFAULT '*',
+  status      TEXT NOT NULL DEFAULT 'active', -- active | paused | draft
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automation_steps (
+  id            TEXT PRIMARY KEY,
+  automation_id TEXT NOT NULL,
+  step_order    INTEGER NOT NULL DEFAULT 1,
+  delay_days    INTEGER NOT NULL DEFAULT 0,
+  subject       TEXT NOT NULL,
+  preheader     TEXT,
+  body_html     TEXT NOT NULL,
+  body_text     TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  UNIQUE(automation_id, step_order)
+);
+CREATE INDEX IF NOT EXISTS idx_automation_steps_auto ON automation_steps(automation_id, step_order);
+
+CREATE TABLE IF NOT EXISTS automation_enrollments (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  automation_id TEXT NOT NULL,
+  subscriber_id INTEGER NOT NULL,
+  current_step  INTEGER NOT NULL DEFAULT 0,
+  next_send_at  TEXT,
+  status        TEXT NOT NULL DEFAULT 'active', -- active | completed | paused | canceled
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  UNIQUE(automation_id, subscriber_id)
+);
+CREATE INDEX IF NOT EXISTS idx_automation_enroll_due ON automation_enrollments(status, next_send_at);

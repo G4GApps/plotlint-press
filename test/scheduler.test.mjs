@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { D1Memory } from "../src/lib/d1-memory.mjs";
 import { decryptValue, encryptValue } from "../src/lib/crypto.mjs";
-import { runScheduled, MAX_SENDS_PER_RUN } from "../src/worker/scheduler.mjs";
+import { runScheduled, processAutomations, MAX_SENDS_PER_RUN } from "../src/worker/scheduler.mjs";
 import { refreshMetaTokens, loadSettings } from "../src/worker/platforms.mjs";
 
 function makeEnv(db, overrides = {}) {
@@ -429,6 +429,139 @@ test("scheduler refreshes stale Meta and Threads tokens (>45 days or missing) an
     const secondRefresh = await refreshMetaTokens(env, loaded, "2026-06-15T12:00:00.000Z");
     assert.deepEqual(secondRefresh.refreshed, []);
     assert.equal(refreshUrls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test("scheduler runs welcome drip automations with spoiler guard and filters newsletters by target_tag", async () => {
+  const db = new D1Memory();
+  const originalFetch = globalThis.fetch;
+  const sentEmails = [];
+
+  try {
+    const day0 = "2026-06-01T12:00:00.000Z";
+    const day3 = "2026-06-04T12:00:00.000Z";
+    const day7 = "2026-06-08T12:00:00.000Z";
+
+    await db
+      .prepare(
+        `INSERT INTO books_catalog
+         (book_id, series_slug, number, title, status, spoiler_guard, updated_at)
+         VALUES ('obsidian-ledger', 'harbor-chronicles', 2, 'The Obsidian Ledger', 'drafting', ?, ?)`,
+      )
+      .bind(JSON.stringify({ antagonist_name: "Valen Thorn", forbidden_terms: ["Sunken Bell"] }), day0)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO subscribers (email, status, tags, unsub_token, created_at) VALUES
+         ('vip@example.com', 'active', '["reader-magnet","vip"]', 'unsub-vip', ?),
+         ('plain@example.com', 'active', '[]', 'unsub-plain', ?)`,
+      )
+      .bind(day0, day0)
+      .run();
+    const vipSub = await db.prepare("SELECT id FROM subscribers WHERE email = 'vip@example.com'").first();
+
+    // Target-tag newsletter should only reach vip@example.com
+    await db
+      .prepare(
+        `INSERT INTO newsletters (id, subject, body_html, body_text, target_tag, send_at, status, created_at, updated_at)
+         VALUES ('nl-vip', 'VIP Bonus', '<p>VIP only</p>', 'VIP only', 'vip', ?, 'queued', ?, ?)`,
+      )
+      .bind(day0, day0, day0)
+      .run();
+
+    // 3-step welcome automation (Day 0, Day 3, Day 7) + 1 spoiler-blocked automation
+    await db
+      .prepare(
+        `INSERT INTO automations (id, name, trigger_tag, status, created_at, updated_at) VALUES
+         ('welcome-drip', 'Welcome Series', 'reader-magnet', 'active', ?, ?),
+         ('leaky-drip', 'Leaky Series', '*', 'active', ?, ?)`,
+      )
+      .bind(day0, day0, day0, day0)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO automation_steps (id, automation_id, step_order, delay_days, subject, preheader, body_html, body_text, created_at, updated_at) VALUES
+         ('w-1', 'welcome-drip', 1, 0, 'Day 0 Prequel', 'Start here', '<p>Step 1 <a href="{{unsubscribe_url}}">Unsub</a></p>', 'Step 1', ?, ?),
+         ('w-2', 'welcome-drip', 2, 3, 'Day 3 Order', 'Reading order', '<p>Step 2</p>', 'Step 2', ?, ?),
+         ('w-3', 'welcome-drip', 3, 7, 'Day 7 Notes', 'Harbor notes', '<p>Step 3</p>', 'Step 3', ?, ?),
+         ('leak-1', 'leaky-drip', 1, 0, 'Spoiler: Valen Thorn', '', '<p>Leak</p>', 'Leak', ?, ?)`,
+      )
+      .bind(day0, day0, day0, day0, day0, day0, day0, day0)
+      .run();
+
+    await db
+      .prepare(
+        `INSERT INTO automation_enrollments (automation_id, subscriber_id, current_step, next_send_at, status, created_at, updated_at) VALUES
+         ('welcome-drip', ?, 0, ?, 'active', ?, ?),
+         ('leaky-drip', ?, 0, ?, 'active', ?, ?)`,
+      )
+      .bind(vipSub.id, day0, day0, day0, vipSub.id, day0, day0, day0)
+      .run();
+
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url) === "https://api.resend.com/emails") {
+        const body = JSON.parse(init.body);
+        sentEmails.push(body);
+        return jsonResponse({ id: `re-${sentEmails.length}` });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const env = makeEnv(db, {
+      BLUESKY_HANDLE: "",
+      BLUESKY_APP_PASSWORD: "",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_test_key",
+    });
+
+    const r1 = await runScheduled(env, day0);
+    assert.equal(r1.emailsSent, 1); // only vip@example.com received target_tag='vip'
+    assert.equal(r1.automationEmailsSent, 1); // Step 1 sent; leaky-drip blocked
+    assert.equal(r1.automationSpoilerBlocked, 1);
+    assert.equal(sentEmails.filter((e) => e.subject === "VIP Bonus").length, 1);
+    assert.equal(sentEmails.filter((e) => e.subject === "Day 0 Prequel").length, 1);
+    assert.equal(sentEmails.some((e) => e.subject.includes("Valen Thorn")), false);
+
+    const leakyAfter = await db
+      .prepare("SELECT status FROM automation_enrollments WHERE automation_id = 'leaky-drip'")
+      .first();
+    assert.equal(leakyAfter.status, "paused");
+
+    const enrollAfter1 = await db
+      .prepare("SELECT current_step, next_send_at, status FROM automation_enrollments WHERE automation_id = 'welcome-drip'")
+      .first();
+    assert.equal(enrollAfter1.current_step, 1);
+    assert.equal(enrollAfter1.next_send_at, day3);
+    assert.equal(enrollAfter1.status, "active");
+
+    // Day 2: nothing due yet
+    const rEarly = await processAutomations(env, await loadSettings(env), "2026-06-03T12:00:00.000Z");
+    assert.equal(rEarly.automationEmailsSent, 0);
+
+    // Day 3: step 2 fires, advances next_send_at to day 7
+    const r2 = await processAutomations(env, await loadSettings(env), day3);
+    assert.equal(r2.automationEmailsSent, 1);
+    const enrollAfter2 = await db
+      .prepare("SELECT current_step, next_send_at, status FROM automation_enrollments WHERE automation_id = 'welcome-drip'")
+      .first();
+    assert.equal(enrollAfter2.current_step, 2);
+    assert.equal(enrollAfter2.next_send_at, day7);
+    assert.equal(enrollAfter2.status, "active");
+
+    // Day 7: step 3 fires and marks enrollment completed
+    const r3 = await processAutomations(env, await loadSettings(env), day7);
+    assert.equal(r3.automationEmailsSent, 1);
+    const enrollAfter3 = await db
+      .prepare("SELECT current_step, next_send_at, status FROM automation_enrollments WHERE automation_id = 'welcome-drip'")
+      .first();
+    assert.equal(enrollAfter3.current_step, 3);
+    assert.equal(enrollAfter3.next_send_at, null);
+    assert.equal(enrollAfter3.status, "completed");
   } finally {
     globalThis.fetch = originalFetch;
     db.close();
