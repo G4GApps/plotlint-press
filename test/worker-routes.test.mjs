@@ -1936,8 +1936,8 @@ test("Social Studio batch create, draft, edit/delete, publish-now, test-connecti
     );
     assert.equal(studioBundleRes.status, 200);
     const studioBundleJs = await studioBundleRes.text();
-    assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-setup#bluesky/);
-    assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-setup#ses/);
+    assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-bluesky/);
+    assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-ses/);
     assert.doesNotMatch(studioBundleJs, /markdownguide\.org|docs\.x\.com|developers\.facebook\.com\/docs\/|resend\.com\/docs|docs\.aws\.amazon\.com/);
 
     assert.match(chartDashHtml, /\/api\/beta-feedback\.js/);
