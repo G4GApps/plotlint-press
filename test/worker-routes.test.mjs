@@ -1781,6 +1781,10 @@ test("Social Studio batch create, draft, edit/delete, publish-now, test-connecti
     assert.match(dashHtml, /press-sidebar/);
     assert.match(dashHtml, /settings-shell/);
     assert.match(dashHtml, /data-settings-sub/);
+    assert.match(dashHtml, /dash-help-card/);
+    assert.match(dashHtml, /dash-tip/);
+    assert.match(dashHtml, /https:\/\/plotlint\.com\/docs\/press-dashboard#automations/);
+    assert.match(dashHtml, /data-auto-preset/);
     assert.match(jsBody, /https:\/\/bsky\.app\/settings\/app-passwords/);
     assert.match(jsBody, /https:\/\/resend\.com\/api-keys/);
     assert.match(jsBody, /renderChannelCardHtml/);
