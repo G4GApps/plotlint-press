@@ -1661,6 +1661,7 @@ ${jsonLdScripts}
       });
     })();
   </script>
+  <script src="/api/beta-feedback.js" data-feedback-endpoint="https://app.plotlint.com/api/feedback" data-feedback-source="press" defer></script>
 </body>
 </html>`;
 }
@@ -2481,6 +2482,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
 </div>
 <script src="/api/dashboard/chart.js"></script>
 <script src="/api/dashboard/social-studio.js"></script>
+<script src="/api/beta-feedback.js" data-feedback-endpoint="https://app.plotlint.com/api/feedback" data-feedback-source="press" defer></script>
 <script>
 (function () {
   var PLATFORM_LIMITS = ${platformLimitsJson};

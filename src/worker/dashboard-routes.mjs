@@ -23,6 +23,7 @@ import {
 } from "./platforms.mjs";
 import { SOCIAL_STUDIO_JS } from "./social-studio.mjs";
 import { CHART_JS_UMD } from "./chart-vendor.mjs";
+import { BETA_FEEDBACK_JS } from "./beta-feedback.mjs";
 
 const ENV_SETTING_NAMES = {
   ses_access_key_id: "SES_ACCESS_KEY_ID",
@@ -258,6 +259,16 @@ export async function handleDashboardRequest(request, env, ctx) {
       headers: {
         "content-type": "application/javascript; charset=utf-8",
         "cache-control": "public, max-age=86400",
+      },
+    });
+  }
+
+  if (method === "GET" && (path === "/api/beta-feedback.js" || path === "/api/dashboard/beta-feedback.js")) {
+    return new Response(BETA_FEEDBACK_JS, {
+      status: 200,
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "no-cache",
       },
     });
   }

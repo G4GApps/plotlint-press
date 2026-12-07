@@ -8,7 +8,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    if (path === "/dashboard" || path.startsWith("/api/dashboard")) {
+    if (path === "/dashboard" || path.startsWith("/api/dashboard") || path === "/api/beta-feedback.js") {
       const dashRes = await handleDashboardRequest(request, env, ctx);
       if (dashRes) return dashRes;
     }

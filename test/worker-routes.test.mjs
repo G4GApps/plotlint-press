@@ -1939,6 +1939,17 @@ test("Social Studio batch create, draft, edit/delete, publish-now, test-connecti
     assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-setup#bluesky/);
     assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-setup#ses/);
     assert.doesNotMatch(studioBundleJs, /markdownguide\.org|docs\.x\.com|developers\.facebook\.com\/docs\/|resend\.com\/docs|docs\.aws\.amazon\.com/);
+
+    assert.match(chartDashHtml, /\/api\/beta-feedback\.js/);
+    const betaJsRes = await worker.fetch(
+      new Request("https://claravance.example/api/beta-feedback.js"),
+      env,
+      {},
+    );
+    assert.equal(betaJsRes.status, 200);
+    assert.match(betaJsRes.headers.get("content-type") || "", /javascript/);
+    const betaJsBody = await betaJsRes.text();
+    assert.match(betaJsBody, /PlotLintBetaBar/);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();
