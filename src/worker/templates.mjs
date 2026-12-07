@@ -99,7 +99,57 @@ function formatRetailerLabel(rawKey) {
   return k;
 }
 
-function renderReaderMagnetCard(config, { idPrefix = "page", leadBook = null } = {}) {
+function extractRetailerLinks(config, book) {
+  if (!book) return [];
+  const storeLinks = safeJsonParse(book.store_links, {});
+  const linkEntries = Object.entries(storeLinks || {}).filter(
+    ([key, url]) =>
+      key !== "price" &&
+      key !== "formats" &&
+      !key.startsWith("_") &&
+      typeof url === "string" &&
+      /^(https?:\/\/|\/)/i.test(url.trim()),
+  );
+  if (linkEntries.length > 0) {
+    return linkEntries.map(([label, rawUrl]) => {
+      const url = rawUrl.trim();
+      return {
+        label: formatRetailerLabel(label),
+        url,
+        external: /^https?:\/\//i.test(url) && !url.includes("demo.plotlint.com"),
+      };
+    });
+  }
+  if (config?.demo_mode && String(book.status || "").toLowerCase() === "published") {
+    const encodedId = encodeURIComponent(book.book_id);
+    return [
+      ["kindle", "Kindle (Preview)"],
+      ["apple-books", "Apple Books"],
+      ["kobo", "Kobo"],
+      ["bookshop", "Bookshop.org"],
+      ["direct", "Direct Store"],
+    ].map(([slug, label]) => ({
+      label,
+      url: `/demo-store/${encodedId}/${slug}`,
+      external: false,
+    }));
+  }
+  return [];
+}
+
+function renderBook3d({ book, coverPath, title, badgeText = "", linkHref = "", priorityAlt = "" }) {
+  const src = coverPath ? mediaSrc(coverPath) : "";
+  if (!src) return "";
+  const alt = priorityAlt || `${title || book?.title || "Book"} cover`;
+  const inner = `<span class="book-3d">
+    <img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">
+  </span>${badgeText ? `<span class="book-3d-caption">${escapeHtml(badgeText)}</span>` : ""}`;
+  return linkHref
+    ? `<a class="book-3d-wrap" href="${escapeHtml(linkHref)}" aria-label="View ${escapeHtml(title || book?.title || "book")}">${inner}</a>`
+    : `<div class="book-3d-wrap">${inner}</div>`;
+}
+
+function renderReaderMagnetCard(config, { idPrefix = "page", leadBook = null, fullBleed = false } = {}) {
   const magnet = config?.reader_magnet;
   if (!magnet || !magnet.title) return "";
   const turnstileSiteKey = String(config?.turnstile_site_key || "").trim();
@@ -112,12 +162,15 @@ function renderReaderMagnetCard(config, { idPrefix = "page", leadBook = null } =
   const desc =
     String(magnet.description || "").trim() ||
     "Enter your email to confirm your subscription and unlock this bonus EPUB edition in your inbox.";
+  const coverHtml = magnet.cover_path
+    ? renderBook3d({
+        coverPath: magnet.cover_path,
+        title: magnet.title,
+        priorityAlt: `${magnet.title} cover`,
+      })
+    : "";
 
-  return `<section class="card magnet-card section" aria-labelledby="${escapeHtml(idPrefix)}-magnet-heading">
-  <div class="kicker">Free Subscriber Bonus &middot; Email-Gated EPUB</div>
-  <h2 id="${escapeHtml(idPrefix)}-magnet-heading">${escapeHtml(magnet.title)}</h2>
-  <p>${escapeHtml(desc)}</p>
-  <form id="${escapeHtml(idPrefix)}-magnet-form" class="subscribe-form magnet-subscribe-form" method="post" action="/api/subscribe">
+  const formHtml = `<form id="${escapeHtml(idPrefix)}-magnet-form" class="subscribe-form magnet-subscribe-form" method="post" action="/api/subscribe">
     <label class="sr-only" for="${escapeHtml(idPrefix)}-magnet-email">Email address for ${escapeHtml(magnet.title)}</label>
     <input id="${escapeHtml(idPrefix)}-magnet-email" type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
     <input type="hidden" name="tag" value="${escapeHtml(tagVal)}">
@@ -127,8 +180,39 @@ function renderReaderMagnetCard(config, { idPrefix = "page", leadBook = null } =
     ${turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(turnstileSiteKey)}" style="flex-basis:100%;"></div>` : ""}
     <button class="btn" type="submit">${escapeHtml(ctaLabel)}</button>
   </form>
-  <p id="${escapeHtml(idPrefix)}-magnet-msg" class="muted" data-subscribe-msg role="status" aria-live="polite" style="margin-bottom:0.4rem;"></p>
-  <p class="muted" style="margin:0.35rem 0 0;">Prefer to preview in your browser first? <a href="${escapeHtml(excerptHref)}">${escapeHtml(excerptLabel)} &rarr;</a> (public excerpt, no email required).</p>
+  <p id="${escapeHtml(idPrefix)}-magnet-msg" class="muted" data-subscribe-msg role="status" aria-live="polite" style="margin-bottom:0.4rem;"></p>`;
+
+  if (fullBleed) {
+    return `<section class="full-bleed magnet-band" aria-labelledby="${escapeHtml(idPrefix)}-magnet-heading">
+  <div class="container magnet-band-grid${coverHtml ? "" : " is-single"}">
+    ${coverHtml ? `<div class="magnet-band-cover">${coverHtml}</div>` : ""}
+    <div class="magnet-band-copy">
+      <div class="launch-kicker">Free Subscriber Bonus &middot; Email-Gated EPUB</div>
+      <h2 id="${escapeHtml(idPrefix)}-magnet-heading">${escapeHtml(magnet.title)}</h2>
+      <p class="magnet-band-desc">${escapeHtml(desc)}</p>
+      <ul class="magnet-perks">
+        <li>Instant EPUB download</li>
+        <li>100% spoiler-free before Book 1</li>
+        <li>Unsubscribe in one click</li>
+      </ul>
+      ${formHtml}
+      <p class="magnet-band-foot">Prefer to preview in your browser first? <a href="${escapeHtml(excerptHref)}">${escapeHtml(excerptLabel)} &rarr;</a> (public excerpt, no email required).</p>
+    </div>
+  </div>
+</section>`;
+  }
+
+  return `<section class="card magnet-card section" aria-labelledby="${escapeHtml(idPrefix)}-magnet-heading">
+  <div class="${coverHtml ? "magnet-card-grid" : ""}">
+    ${coverHtml ? `<div style="max-width:170px;">${coverHtml}</div>` : ""}
+    <div>
+      <div class="kicker">Free Subscriber Bonus &middot; Email-Gated EPUB</div>
+      <h2 id="${escapeHtml(idPrefix)}-magnet-heading">${escapeHtml(magnet.title)}</h2>
+      <p>${escapeHtml(desc)}</p>
+      ${formHtml}
+      <p class="muted" style="margin:0.35rem 0 0;">Prefer to preview in your browser first? <a href="${escapeHtml(excerptHref)}">${escapeHtml(excerptLabel)} &rarr;</a> (public excerpt, no email required).</p>
+    </div>
+  </div>
 </section>`;
 }
 
@@ -146,6 +230,7 @@ export function renderLayout({
   noindex = false,
   jsonLd = null,
   dashboardShell = false,
+  hasFullBleedTop = false,
 }) {
   const siteTitle = config?.site_title || config?.author?.name || "PlotLint Press";
   const authorName = config?.author?.name || siteTitle;
@@ -1518,9 +1603,427 @@ ${jsonLdScripts}
     @media (max-width: 900px) {
       .dash-charts-grid { grid-template-columns: minmax(0, 1fr); }
     }
+    /* Bookstore Launch Showcase System */
+    body.has-launch-hero main#main-content {
+      padding-top: 0;
+    }
+    .full-bleed {
+      width: 100vw;
+      margin-left: calc(50% - 50vw);
+    }
+    .book-3d-wrap {
+      display: inline-block;
+      width: 100%;
+      text-decoration: none;
+      color: inherit;
+    }
+    .book-3d {
+      position: relative;
+      display: block;
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      border-radius: 3px 8px 8px 3px;
+      background: #141a24;
+      box-shadow:
+        5px 0 0 -1px #ebe3d3,
+        6px 0 0 -1px #c7bba6,
+        9px 0 0 -2px #e4dac8,
+        10px 0 0 -2px #b7aa94,
+        0 20px 42px rgba(8, 12, 18, 0.36),
+        0 8px 18px rgba(8, 12, 18, 0.22);
+      transition: transform 0.22s ease, box-shadow 0.22s ease;
+    }
+    [data-theme="midnight-ink"] .book-3d {
+      box-shadow:
+        5px 0 0 -1px #363e4a,
+        6px 0 0 -1px #1e242d,
+        9px 0 0 -2px #2c333e,
+        10px 0 0 -2px #161a21,
+        0 22px 44px rgba(0, 0, 0, 0.55),
+        0 8px 18px rgba(0, 0, 0, 0.35);
+    }
+    .book-3d-wrap:hover .book-3d {
+      transform: translateY(-4px);
+    }
+    .book-3d img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      border-radius: 3px 8px 8px 3px;
+    }
+    .book-3d::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 14px;
+      background: linear-gradient(90deg, rgba(0, 0, 0, 0.38), rgba(255, 255, 255, 0.14) 45%, transparent);
+      border-radius: 3px 0 0 3px;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .book-3d-caption {
+      display: block;
+      margin-top: 0.9rem;
+      text-align: center;
+      font-family: var(--sans);
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #f0c878;
+    }
+    .launch-hero-band {
+      background-color: #131a24;
+      background-size: cover;
+      background-position: center;
+      color: #faf6ee;
+      padding: 2.15rem 0 3.5rem;
+      border-bottom: 3px solid #f0c878;
+    }
+    .launch-nameplate {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.65rem 1.25rem;
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+      border-bottom: 1px solid rgba(250, 246, 238, 0.18);
+    }
+    .launch-nameplate h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(1.55rem, 2.2vw, 1.95rem);
+      color: #fdfaf3;
+      line-height: 1.1;
+    }
+    .launch-nameplate-tag {
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #f0c878;
+    }
+    .launch-hero-grid {
+      display: grid;
+      grid-template-columns: minmax(220px, 305px) minmax(0, 1fr);
+      gap: 3.1rem;
+      align-items: center;
+    }
+    .launch-kicker {
+      font-family: var(--sans);
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: #f0c878;
+      margin-bottom: 0.6rem;
+    }
+    .launch-title {
+      font-family: var(--serif);
+      font-size: clamp(2.1rem, 3.8vw, 3.1rem);
+      line-height: 1.06;
+      color: #ffffff;
+      margin: 0 0 0.85rem;
+    }
+    .launch-blurb {
+      font-family: var(--prose);
+      font-size: 1.2rem;
+      line-height: 1.6;
+      color: rgba(250, 246, 238, 0.9);
+      margin: 0 0 1.35rem;
+      max-width: 58ch;
+    }
+    .launch-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.7rem;
+      margin-bottom: 1.15rem;
+    }
+    .btn-hero-ghost {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fdfaf3;
+      border-color: rgba(255, 255, 255, 0.34);
+    }
+    .btn-hero-ghost:hover {
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+    }
+    .launch-retailers {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.82rem;
+      color: rgba(250, 246, 238, 0.78);
+    }
+    .launch-retailer-chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 34px;
+      padding: 0.25rem 0.78rem;
+      border-radius: 999px;
+      border: 1px solid rgba(250, 246, 238, 0.28);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fdfaf3;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.82rem;
+    }
+    .launch-retailer-chip:hover {
+      background: rgba(240, 200, 120, 0.18);
+      border-color: #f0c878;
+      color: #ffffff;
+      text-decoration: none;
+    }
+    .launch-safe-seal {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      margin-top: 1rem;
+      padding: 0.28rem 0.78rem;
+      border-radius: 999px;
+      background: rgba(20, 48, 39, 0.86);
+      border: 1px solid rgba(94, 212, 162, 0.45);
+      color: #b7f4d8;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .praise-band {
+      background: var(--paper-alt);
+      border-bottom: 1px solid var(--rule);
+      padding: 2.1rem 0;
+    }
+    .praise-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.5rem;
+    }
+    .praise-item {
+      border-left: 3px solid var(--accent);
+      padding-left: 1rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.45rem;
+    }
+    .praise-quote {
+      font-family: var(--prose);
+      font-style: italic;
+      font-size: 1.03rem;
+      line-height: 1.52;
+      color: var(--ink);
+      margin: 0;
+    }
+    .praise-src {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .excerpt-page {
+      background: #fffdf9;
+      color: #1c1917;
+      border: 1px solid var(--rule-strong);
+      border-radius: 16px;
+      padding: 2.2rem clamp(1.25rem, 4vw, 3.2rem);
+      box-shadow: 0 14px 36px rgba(28, 25, 23, 0.07);
+    }
+    [data-theme="midnight-ink"] .excerpt-page {
+      background: var(--card);
+      color: var(--ink);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    .excerpt-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      border-bottom: 1px solid var(--rule);
+      padding-bottom: 0.8rem;
+      margin-bottom: 1.45rem;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .excerpt-ornament {
+      text-align: center;
+      font-size: 1.15rem;
+      color: var(--accent);
+      margin-bottom: 0.35rem;
+    }
+    .excerpt-prose {
+      font-family: var(--prose);
+      font-size: 1.15rem;
+      line-height: 1.78;
+      max-width: 66ch;
+      margin: 0 auto;
+    }
+    .dropcap::first-letter {
+      float: left;
+      font-family: var(--serif);
+      font-size: 3.55rem;
+      line-height: 0.84;
+      padding: 0.12rem 0.55rem 0 0;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .shelf-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      margin-bottom: 1.35rem;
+    }
+    .shelf-head h2 { margin-bottom: 0; }
+    .shelf-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.65rem;
+    }
+    .shelf-card {
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 16px;
+      padding: 1.3rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .shelf-card-cover {
+      max-width: 240px;
+      width: 100%;
+      margin: 0 auto 0.5rem;
+    }
+    .shelf-card h3 {
+      margin: 0;
+      font-size: 1.28rem;
+    }
+    .shelf-card h3 a {
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .shelf-card h3 a:hover {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+    .magnet-band {
+      background-color: #161d29;
+      background-image:
+        radial-gradient(circle at 22% 48%, rgba(184, 54, 48, 0.2), transparent 52%),
+        linear-gradient(120deg, #121822 0%, #1d2736 100%);
+      color: #faf6ee;
+      padding: 3.25rem 0;
+      margin-top: 3rem;
+      border-top: 2px solid #f0c878;
+      border-bottom: 2px solid #f0c878;
+    }
+    .magnet-band-grid {
+      display: grid;
+      grid-template-columns: minmax(170px, 225px) minmax(0, 1fr);
+      gap: 2.75rem;
+      align-items: center;
+    }
+    .magnet-band-grid.is-single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .magnet-band h2 { color: #ffffff; margin-bottom: 0.65rem; }
+    .magnet-band-desc { color: rgba(250, 246, 238, 0.88); max-width: 58ch; margin: 0 0 0.9rem; }
+    .magnet-perks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 1.2rem;
+      list-style: none;
+      margin: 0 0 0.85rem;
+      padding: 0;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #f0c878;
+    }
+    .magnet-band input[type="email"] {
+      background: #ffffff;
+      color: #1c1917;
+      border-color: rgba(255, 255, 255, 0.4);
+    }
+    .magnet-band input[type="email"]::placeholder {
+      color: #57534e;
+    }
+    .magnet-band .muted { color: rgba(250, 246, 238, 0.85); }
+    .magnet-band-foot {
+      margin: 0.4rem 0 0;
+      font-size: 0.88rem;
+      color: rgba(250, 246, 238, 0.8);
+    }
+    .magnet-band-foot a { color: #f0c878; font-weight: 600; }
+    .magnet-card-grid {
+      display: grid;
+      grid-template-columns: 165px minmax(0, 1fr);
+      gap: 1.5rem;
+      align-items: center;
+    }
+    .author-spread {
+      background: var(--paper-alt);
+      border: 1px solid var(--rule);
+      border-radius: 18px;
+      padding: 2rem clamp(1.25rem, 3.5vw, 2.5rem);
+      display: grid;
+      grid-template-columns: 170px minmax(0, 1fr);
+      gap: 2rem;
+      align-items: center;
+    }
+    .author-spread.no-photo { grid-template-columns: minmax(0, 1fr); }
+    .author-spread .author-photo {
+      width: 170px;
+      height: 170px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #faf6ee;
+      border: 3px solid var(--card);
+      box-shadow: 0 0 0 2px var(--accent), 0 12px 26px rgba(0, 0, 0, 0.14);
+    }
+    .detail-hero-band {
+      background-color: #141c27;
+      background-size: cover;
+      background-position: center;
+      color: #faf6ee;
+      padding: 2.5rem 0 3rem;
+      border-bottom: 3px solid #f0c878;
+      margin-bottom: 2.5rem;
+    }
+    .detail-hero-band a:not(.btn):not(.launch-retailer-chip) { color: #f0c878; }
+    @media (max-width: 860px) {
+      .launch-hero-grid,
+      .magnet-band-grid,
+      .author-spread,
+      .magnet-card-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 1.65rem;
+      }
+      .launch-hero-grid > div:first-child,
+      .magnet-band-cover,
+      .author-spread .author-photo {
+        max-width: 220px;
+        margin: 0 auto;
+      }
+      .launch-hero-grid > div:last-child,
+      .author-spread { text-align: center; }
+      .launch-actions,
+      .launch-retailers,
+      .magnet-perks { justify-content: center; }
+      .praise-grid,
+      .shelf-grid { grid-template-columns: minmax(0, 1fr); }
+    }
   </style>
 </head>
-<body class="theme-${escapeHtml(theme)}${dashboardShell ? " is-dashboard-shell" : ""}">
+<body class="theme-${escapeHtml(theme)}${dashboardShell ? " is-dashboard-shell" : ""}${hasFullBleedTop ? " has-launch-hero" : ""}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   ${demoBarHtml}
   ${
@@ -1671,89 +2174,204 @@ export function renderHomePage({ config, books = [], latestPosts = [], announcem
   const tagline = config?.tagline || config?.author?.tagline || "";
   const bio = config?.author?.bio || "";
   const authorPhoto = config?.author?.photo || config?.author_photo || "";
+  const heroImage = config?.hero_image ? mediaSrc(config.hero_image) : "";
   const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
-
-  const booksHtml = books.length
-    ? `<div class="grid">${books
-        .slice(0, 6)
-        .map((b) => {
-          const stats = [];
-          if (b.word_count > 0) stats.push(`${b.word_count.toLocaleString("en-US")} words`);
-          if (b.chapter_count > 0) stats.push(`${b.chapter_count} ch`);
-          return `<article class="card">
-  ${b.cover_path ? `<img class="cover-img" src="${escapeHtml(mediaSrc(b.cover_path))}" alt="${escapeHtml(b.title)} cover">` : ""}
-  <div class="muted">${escapeHtml(b.series_title || b.series_slug)} &middot; Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
-  <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
-  ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
-  ${stats.length ? `<p class="muted" style="margin-bottom:0;">${escapeHtml(stats.join(" · "))}</p>` : ""}
-</article>`;
-        })
-        .join("\n")}</div>`
-    : `<p class="muted">No books cataloged yet.</p>`;
-
-  const postsHtml = latestPosts.length
-    ? `<div class="grid">${latestPosts
-        .map(
-          (p) => `<article class="card">
-  <div class="muted">${escapeHtml(formatDate(p.publish_at))}${p.category ? ` &middot; ${escapeHtml(p.category)}` : ""}</div>
-  <h3><a href="/blog/${escapeHtml(p.id)}">${escapeHtml(p.title)}</a></h3>
-  ${p.dek ? `<p>${escapeHtml(p.dek)}</p>` : p.excerpt ? `<p>${escapeHtml(p.excerpt)}</p>` : ""}
-</article>`,
-        )
-        .join("\n")}</div>`
-    : `<p class="muted">No published dispatches yet.</p>`;
+  const praiseList = Array.isArray(config?.praise) ? config.praise : [];
 
   const leadBook = books[0];
   const leadArtifacts = safeJsonParse(leadBook?.artifacts, {});
-  const authorBannerHtml = `<section class="author-hero"${leadBook && leadBook.cover_path ? ' style="padding-bottom:1.5rem;margin-bottom:2rem;"' : ""}>
+  const leadRetailers = extractRetailerLinks(config, leadBook);
+  const sampleParagraphs = Array.isArray(leadArtifacts.sample_excerpt)
+    ? leadArtifacts.sample_excerpt
+    : typeof leadArtifacts.sample_excerpt === "string" && leadArtifacts.sample_excerpt.trim()
+      ? leadArtifacts.sample_excerpt.split(/\n{2,}/).filter(Boolean)
+      : [];
+
+  const heroBgStyle = heroImage
+    ? `background-image: linear-gradient(100deg, rgba(13,19,29,0.72) 0%, rgba(13,19,29,0.88) 54%, rgba(13,19,29,0.95) 100%), url('${escapeHtml(heroImage)}');`
+    : `background-image: radial-gradient(circle at 22% 45%, rgba(184, 54, 48, 0.22), transparent 55%), linear-gradient(125deg, #131a24 0%, #1d2838 100%);`;
+
+  const hasFeaturedShowcase = Boolean(leadBook && leadBook.cover_path);
+  const heroSectionHtml = hasFeaturedShowcase
+    ? `<section class="full-bleed launch-hero-band" style="${heroBgStyle}">
+  <div class="container">
+    <div class="launch-nameplate">
+      <h1>${escapeHtml(authorName)}</h1>
+      ${tagline ? `<div class="launch-nameplate-tag">${escapeHtml(tagline)}</div>` : ""}
+    </div>
+    <div class="launch-hero-grid">
+      <div>
+        ${renderBook3d({
+          book: leadBook,
+          coverPath: leadBook.cover_path,
+          title: leadBook.title,
+          linkHref: `/books/${encodeURIComponent(leadBook.book_id)}`,
+          badgeText: `${formatBookStatus(leadBook.status)} · Book ${leadBook.number}`,
+        })}
+      </div>
+      <div>
+        <div class="launch-kicker">${escapeHtml(leadBook.series_title || leadBook.series_slug)} &middot; Book ${escapeHtml(leadBook.number)}</div>
+        <h2 class="launch-title">${escapeHtml(leadBook.title)}</h2>
+        ${leadBook.blurb ? `<p class="launch-blurb">${escapeHtml(leadBook.blurb)}</p>` : ""}
+        <div class="launch-actions">
+          <a class="btn" href="/books/${escapeHtml(leadBook.book_id)}#chapter-preview">Read Chapter 1 Excerpt</a>
+          ${
+            leadArtifacts.epub_path
+              ? `<a class="btn btn-hero-ghost" href="${escapeHtml(mediaSrc(leadArtifacts.epub_path))}" download>Free EPUB Sample</a>`
+              : ""
+          }
+          <a class="btn btn-hero-ghost" href="/books">Explore Series (${books.length})</a>
+        </div>
+        ${
+          leadRetailers.length
+            ? `<div class="launch-retailers">
+          <span>Where to read:</span>
+          ${leadRetailers
+            .map(
+              (r) =>
+                `<a class="launch-retailer-chip" href="${escapeHtml(r.url)}"${r.external ? ' rel="noopener noreferrer"' : ""}>${escapeHtml(r.label)}</a>`,
+            )
+            .join("")}
+        </div>`
+            : ""
+        }
+        <div><span class="launch-safe-seal">Spoiler-Safe Canon &middot; Zero future book leaks</span></div>
+      </div>
+    </div>
+  </div>
+</section>`
+    : `<section class="author-hero section" style="margin-top:0;">
   ${authorPhoto ? `<img class="author-photo" src="${escapeHtml(mediaSrc(authorPhoto))}" alt="${escapeHtml(authorName)}">` : ""}
   <div>
     <h1>${escapeHtml(authorName)}</h1>
     ${tagline ? `<p class="lead">${escapeHtml(tagline)}</p>` : ""}
     ${bio ? `<p>${escapeHtml(bio)}</p>` : ""}
-    <p style="margin-top:0.25rem;margin-bottom:0;"><a href="/about" style="display:inline-flex;align-items:center;min-height:44px;">About ${escapeHtml(authorName)} &amp; Series Guide &rarr;</a></p>
-    ${
-      leadBook && leadBook.cover_path
-        ? ""
-        : `<div class="hero-actions"><a class="btn" href="/books">Explore the Books</a> <a class="btn btn-outline" href="/blog">Read the Blog</a></div>`
-    }
+    <div class="hero-actions"><a class="btn" href="/books">Explore the Books</a> <a class="btn btn-outline" href="/blog">Read the Blog</a></div>
   </div>
 </section>`;
 
-  const featuredBookHtml = leadBook && leadBook.cover_path
-    ? `<section class="hero-showcase">
-  <a class="hero-cover-link" href="/books/${escapeHtml(leadBook.book_id)}" aria-label="View details for ${escapeHtml(leadBook.title)}">
-    <img src="${escapeHtml(mediaSrc(leadBook.cover_path))}" alt="">
-  </a>
-  <div>
-    <div class="kicker">${escapeHtml(leadBook.series_title || leadBook.series_slug)} &middot; Book ${escapeHtml(leadBook.number)}</div>
-    <h2 style="font-size:clamp(1.75rem,3vw,2.45rem);margin-bottom:0.65rem;">${escapeHtml(leadBook.title)}</h2>
-    ${leadBook.blurb ? `<p class="lead">${escapeHtml(leadBook.blurb)}</p>` : ""}
-    <div class="hero-actions">
-      <a class="btn" href="/books/${escapeHtml(leadBook.book_id)}#chapter-preview">Read Chapter 1 Excerpt</a>
-      <a class="btn btn-outline" href="/books">Browse Series (${books.length})</a>
-      ${
-        leadArtifacts.epub_path
-          ? `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(leadArtifacts.epub_path))}" download>Free EPUB Sample</a>`
-          : ""
-      }
-    </div>
-    <div><span class="safe-pill">Spoiler-Safe Canon &middot; Zero future book leaks</span></div>
+  const praiseHtml = praiseList.length
+    ? `<section class="full-bleed praise-band" aria-label="Editorial praise">
+  <div class="container praise-grid">
+    ${praiseList
+      .slice(0, 3)
+      .map(
+        (p) => `<blockquote class="praise-item" style="margin:0;">
+      <p class="praise-quote">&ldquo;${escapeHtml(p.quote)}&rdquo;</p>
+      <footer class="praise-src">${escapeHtml(p.attribution)}${p.source ? ` &middot; ${escapeHtml(p.source)}` : ""}</footer>
+    </blockquote>`,
+      )
+      .join("\n    ")}
   </div>
 </section>`
     : "";
 
-  const magnetCardHtml = renderReaderMagnetCard(config, { idPrefix: "home", leadBook });
+  const excerptShowcaseHtml =
+    hasFeaturedShowcase && sampleParagraphs.length
+      ? `<section class="section" aria-labelledby="home-excerpt-heading">
+  <div class="excerpt-page">
+    <div class="excerpt-header">
+      <span>Look Inside &middot; Chapter Preview</span>
+      <span>${escapeHtml(leadBook.title)} &middot; ${leadBook.word_count > 0 ? `${leadBook.word_count.toLocaleString("en-US")} words` : "Spoiler-Safe Sample"}</span>
+    </div>
+    <div class="excerpt-ornament" aria-hidden="true">&#10086;</div>
+    <h2 id="home-excerpt-heading" style="text-align:center;margin-bottom:1.35rem;">${escapeHtml(leadArtifacts.sample_title || "Chapter One")}</h2>
+    <div class="excerpt-prose">
+      ${sampleParagraphs
+        .slice(0, 2)
+        .map((p, idx) => `<p${idx === 0 ? ' class="dropcap"' : ""}>${escapeHtml(p)}</p>`)
+        .join("\n      ")}
+      <div class="hero-actions" style="justify-content:center;margin-top:1.5rem;">
+        <a class="btn" href="/books/${escapeHtml(leadBook.book_id)}#chapter-preview">Continue Reading Chapter 1 &rarr;</a>
+        ${
+          leadArtifacts.epub_path
+            ? `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(leadArtifacts.epub_path))}" download>Download Free EPUB</a>`
+            : ""
+        }
+      </div>
+    </div>
+  </div>
+</section>`
+      : "";
 
-  const content = `${authorBannerHtml}
-${featuredBookHtml}
-${magnetCardHtml}
+  const booksHtml = books.length
+    ? `<div class="shelf-grid">${books
+        .slice(0, 6)
+        .map((b) => {
+          const stats = [];
+          if (b.word_count > 0) stats.push(`${b.word_count.toLocaleString("en-US")} words`);
+          if (b.chapter_count > 0) stats.push(`${b.chapter_count} chapters`);
+          return `<article class="shelf-card">
+  ${
+    b.cover_path
+      ? `<div class="shelf-card-cover">${renderBook3d({
+          book: b,
+          coverPath: b.cover_path,
+          title: b.title,
+          linkHref: `/books/${encodeURIComponent(b.book_id)}`,
+        })}</div>`
+      : ""
+  }
+  <div class="muted" style="font-weight:700;letter-spacing:0.05em;text-transform:uppercase;font-size:0.74rem;">Book ${String(b.number).padStart(2, "0")} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
+  <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
+  ${b.blurb ? `<p style="margin:0;font-size:0.94rem;">${escapeHtml(b.blurb)}</p>` : ""}
+  ${stats.length ? `<p class="muted" style="margin:auto 0 0;">${escapeHtml(stats.join(" · "))}</p>` : ""}
+</article>`;
+        })
+        .join("\n")}</div>`
+    : `<p class="muted">No books cataloged yet.</p>`;
+
+  const magnetCardHtml = renderReaderMagnetCard(config, {
+    idPrefix: "home",
+    leadBook,
+    fullBleed: true,
+  });
+
+  const authorSpreadHtml = hasFeaturedShowcase
+    ? `<section class="section" aria-labelledby="home-author-heading">
+  <div class="author-spread${authorPhoto ? "" : " no-photo"}">
+    ${authorPhoto ? `<img class="author-photo" src="${escapeHtml(mediaSrc(authorPhoto))}" alt="${escapeHtml(authorName)}">` : ""}
+    <div>
+      <div class="kicker">Meet the Author</div>
+      <h2 id="home-author-heading">${escapeHtml(authorName)}</h2>
+      ${bio ? `<p style="margin-top:0;">${escapeHtml(bio)}</p>` : ""}
+      <p style="font-family:var(--hand);font-size:1.55rem;color:var(--accent);margin:0 0 0.5rem;">&mdash; ${escapeHtml(authorName)}</p>
+      <a href="/about" style="font-weight:600;">About ${escapeHtml(authorName)} &amp; Series Guide &rarr;</a>
+    </div>
+  </div>
+</section>`
+    : "";
+
+  const postsHtml = latestPosts.length
+    ? `<div class="grid">${latestPosts
+        .map(
+          (p) => `<article class="card">
+  <div class="muted">${escapeHtml(formatDate(p.publish_at))}${p.category ? ` &middot; <span class="badge">${escapeHtml(p.category)}</span>` : ""}</div>
+  <h3 style="margin-top:0.55rem;"><a href="/blog/${escapeHtml(p.id)}" style="color:var(--ink);text-decoration:none;">${escapeHtml(p.title)}</a></h3>
+  ${p.dek ? `<p>${escapeHtml(p.dek)}</p>` : p.excerpt ? `<p>${escapeHtml(p.excerpt)}</p>` : ""}
+  <p style="margin-bottom:0;"><a href="/blog/${escapeHtml(p.id)}">Read Dispatch &rarr;</a></p>
+</article>`,
+        )
+        .join("\n")}</div>`
+    : `<p class="muted">No published dispatches yet.</p>`;
+
+  const content = `${heroSectionHtml}
+${praiseHtml}
+${excerptShowcaseHtml}
 <section class="section">
-  <h2>Books</h2>
+  <div class="shelf-head">
+    <h2>${escapeHtml(leadBook?.series_title || "Books")}</h2>
+    <a href="/books" style="font-weight:600;">Browse Full Reading Order (${books.length}) &rarr;</a>
+  </div>
   ${booksHtml}
 </section>
+${magnetCardHtml}
+${authorSpreadHtml}
 <section class="section">
-  <h2>Latest Field Notes</h2>
+  <div class="shelf-head">
+    <h2>Latest Field Notes</h2>
+    <a href="/blog" style="font-weight:600;">All Dispatches &rarr;</a>
+  </div>
   ${postsHtml}
 </section>`;
 
@@ -1790,6 +2408,7 @@ ${magnetCardHtml}
     ogType: "website",
     ogImage: authorPhoto || "",
     jsonLd: [personLd, webSiteLd],
+    hasFullBleedTop: hasFeaturedShowcase,
   });
 }
 
@@ -1815,20 +2434,29 @@ export function renderBooksPage({ config, books = [], announcements = [] }) {
       group.items.sort((a, b) => (a.number || 0) - (b.number || 0));
       body += `<section class="section">
   <h2>${escapeHtml(group.title)}</h2>
-  <div class="grid">
+  <div class="shelf-grid">
     ${group.items
       .map((b) => {
         const stats = [];
         if (b.word_count > 0) stats.push(`${b.word_count.toLocaleString("en-US")} words`);
         if (b.chapter_count > 0) stats.push(`${b.chapter_count} chapters`);
-        return `<article class="card">
-      ${b.cover_path ? `<img class="cover-img" src="${escapeHtml(mediaSrc(b.cover_path))}" alt="${escapeHtml(b.title)} cover">` : ""}
+        return `<article class="shelf-card">
+      ${
+        b.cover_path
+          ? `<div class="shelf-card-cover">${renderBook3d({
+              book: b,
+              coverPath: b.cover_path,
+              title: b.title,
+              linkHref: `/books/${encodeURIComponent(b.book_id)}`,
+            })}</div>`
+          : ""
+      }
       <div class="muted">Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
       <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
       ${b.subtitle ? `<p class="muted">${escapeHtml(b.subtitle)}</p>` : ""}
       ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}
       ${stats.length ? `<p class="muted">${escapeHtml(stats.join(" · "))}</p>` : ""}
-      <p style="margin-bottom:0;"><a href="/books/${escapeHtml(b.book_id)}">Read Details &amp; Excerpt &rarr;</a></p>
+      <p style="margin-bottom:0;margin-top:auto;"><a href="/books/${escapeHtml(b.book_id)}">Read Details &amp; Excerpt &rarr;</a></p>
     </article>`;
       })
       .join("\n")}
@@ -1872,16 +2500,10 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
   const artifacts = safeJsonParse(book.artifacts, {});
   const metaPrice = String(storeLinks?.price || book.price || "").trim();
   const metaFormats = String(storeLinks?.formats || book.formats || "").trim();
-  const linkEntries = Object.entries(storeLinks || {}).filter(
-    ([key, url]) =>
-      key !== "price" &&
-      key !== "formats" &&
-      !key.startsWith("_") &&
-      typeof url === "string" &&
-      /^(https?:\/\/|\/)/i.test(url.trim()),
-  );
+  const retailers = extractRetailerLinks(config, book);
   const baseUrl = String(config?.site_url || "").replace(/\/+$/, "");
   const authorName = config?.author?.name || config?.site_title || "Author";
+  const heroImage = config?.hero_image ? mediaSrc(config.hero_image) : "";
   const canonicalPath = `/books/${encodeURIComponent(book.book_id)}`;
 
   const statsParts = [];
@@ -1897,72 +2519,65 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
       ? artifacts.sample_excerpt.split(/\n{2,}/)
       : [];
 
-  const retailerButtons = [];
-  if (linkEntries.length > 0) {
-    for (const [label, rawUrl] of linkEntries) {
-      const url = rawUrl.trim();
-      const displayLabel = formatRetailerLabel(label);
-      const isExternal = /^https?:\/\//i.test(url) && !url.includes("demo.plotlint.com");
-      retailerButtons.push(
-        `<a class="btn" href="${escapeHtml(url)}"${isExternal ? ' rel="noopener noreferrer"' : ""}>${escapeHtml(displayLabel)}</a>`,
-      );
-    }
-  } else if (config?.demo_mode && book.status === "published") {
-    const encodedId = encodeURIComponent(book.book_id);
-    const demoRetailers = [
-      ["kindle", "Kindle (Preview)"],
-      ["apple-books", "Apple Books (Preview)"],
-      ["kobo", "Kobo (Preview)"],
-      ["bookshop", "Bookshop.org (Preview)"],
-      ["direct", "Direct Store (Preview)"],
-    ];
-    for (const [slug, label] of demoRetailers) {
-      retailerButtons.push(
-        `<a class="btn btn-outline" href="/demo-store/${encodedId}/${slug}">${escapeHtml(label)}</a>`,
-      );
-    }
-  }
-
-  const actionButtons = [...retailerButtons];
-  if (sampleParagraphs.length && !linkEntries.some(([, u]) => String(u).includes("#chapter-preview"))) {
-    actionButtons.push(
-      `<a class="btn${retailerButtons.length ? " btn-outline" : ""}" href="#chapter-preview">Read Chapter 1 Excerpt</a>`,
-    );
+  const primaryActions = [];
+  if (sampleParagraphs.length) {
+    primaryActions.push(`<a class="btn" href="#chapter-preview">Read Chapter 1 Excerpt</a>`);
   }
   if (artifacts.epub_path) {
-    actionButtons.push(
-      `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(artifacts.epub_path))}" download>Download Sample (.epub)</a>`,
+    primaryActions.push(
+      `<a class="btn btn-hero-ghost" href="${escapeHtml(mediaSrc(artifacts.epub_path))}" download>Download Sample (.epub)</a>`,
     );
   }
   if (artifacts.txt_path) {
-    actionButtons.push(
-      `<a class="btn btn-outline" href="${escapeHtml(mediaSrc(artifacts.txt_path))}" download>Download Sample (.txt)</a>`,
+    primaryActions.push(
+      `<a class="btn btn-hero-ghost" href="${escapeHtml(mediaSrc(artifacts.txt_path))}" download>Download Sample (.txt)</a>`,
     );
   }
 
+  const heroBgStyle = heroImage
+    ? `background-image: linear-gradient(100deg, rgba(13,19,29,0.78) 0%, rgba(13,19,29,0.92) 100%), url('${escapeHtml(heroImage)}');`
+    : `background-image: radial-gradient(circle at 22% 45%, rgba(184, 54, 48, 0.22), transparent 55%), linear-gradient(125deg, #131a24 0%, #1d2838 100%);`;
+
   const coverHtml = book.cover_path
-    ? `<div><img class="cover-img" src="${escapeHtml(mediaSrc(book.cover_path))}" alt="${escapeHtml(book.title)} cover"></div>`
+    ? `<div>${renderBook3d({ book, coverPath: book.cover_path, title: book.title })}</div>`
     : "";
 
   const infoHtml = `<div>
-  <div class="muted"><a href="/books"><span aria-hidden="true">&larr;</span> All Books</a> &middot; ${escapeHtml(book.series_title || book.series_slug)} #${escapeHtml(book.number)} <span class="badge">${escapeHtml(formatBookStatus(book.status))}</span></div>
-  <h1 style="margin-top:0.5rem;">${escapeHtml(book.title)}</h1>
-  ${book.subtitle ? `<p class="lead">${escapeHtml(book.subtitle)}</p>` : ""}
-  ${book.blurb ? `<p>${escapeHtml(book.blurb)}</p>` : ""}
-  ${statsParts.length ? `<p class="muted">${escapeHtml(statsParts.join(" · "))}</p>` : ""}
+  <div class="launch-kicker"><a href="/books"><span aria-hidden="true">&larr;</span> All Books</a> &middot; ${escapeHtml(book.series_title || book.series_slug)} #${escapeHtml(book.number)} &middot; ${escapeHtml(formatBookStatus(book.status))}</div>
+  <h1 class="launch-title" style="margin-top:0.25rem;">${escapeHtml(book.title)}</h1>
+  ${book.subtitle ? `<p class="launch-blurb" style="font-style:italic;margin-bottom:0.65rem;">${escapeHtml(book.subtitle)}</p>` : ""}
+  ${book.blurb ? `<p class="launch-blurb">${escapeHtml(book.blurb)}</p>` : ""}
+  ${statsParts.length ? `<p style="color:rgba(250,246,238,0.78);font-size:0.9rem;margin:0 0 1.15rem;">${escapeHtml(statsParts.join(" · "))}</p>` : ""}
+  ${primaryActions.length ? `<div class="launch-actions">${primaryActions.join("\n")}</div>` : ""}
   ${
-    actionButtons.length
-      ? `<div class="retailer-actions">${actionButtons.join("\n")}</div>`
+    retailers.length
+      ? `<div class="launch-retailers">
+    <span>Where to buy:</span>
+    ${retailers
+      .map(
+        (r) =>
+          `<a class="launch-retailer-chip" href="${escapeHtml(r.url)}"${r.external ? ' rel="noopener noreferrer"' : ""}>${escapeHtml(r.label)}</a>`,
+      )
+      .join("")}
+  </div>`
       : ""
   }
 </div>`;
 
   const excerptSection = sampleParagraphs.length
-    ? `<section id="chapter-preview" class="card section prose" style="max-width:none;">
-  <div class="kicker">Free Preview &middot; Spoiler-Safe</div>
-  <h2>${escapeHtml(artifacts.sample_title || "Chapter 1 Excerpt")}</h2>
-  ${sampleParagraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n  ")}
-  <p style="margin-top:1.25rem;"><a class="btn btn-outline" href="#footer-subscribe-form">Follow ${escapeHtml(authorName)} for New Chapters &amp; Releases</a></p>
+    ? `<section id="chapter-preview" class="section" style="margin-top:0;">
+  <div class="excerpt-page">
+    <div class="excerpt-header">
+      <span>Free Preview &middot; Spoiler-Safe</span>
+      <span>${escapeHtml(book.title)}</span>
+    </div>
+    <div class="excerpt-ornament" aria-hidden="true">&#10086;</div>
+    <h2 style="text-align:center;margin-bottom:1.35rem;">${escapeHtml(artifacts.sample_title || "Chapter 1 Excerpt")}</h2>
+    <div class="excerpt-prose">
+      ${sampleParagraphs.map((p, idx) => `<p${idx === 0 ? ' class="dropcap"' : ""}>${escapeHtml(p)}</p>`).join("\n      ")}
+      <p style="margin-top:1.5rem;text-align:center;"><a class="btn btn-outline" href="#footer-subscribe-form">Follow ${escapeHtml(authorName)} for New Chapters &amp; Releases</a></p>
+    </div>
+  </div>
 </section>`
     : "";
 
@@ -1970,11 +2585,21 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
     seriesBooks.length > 1
       ? `<section class="section">
   <h2>${escapeHtml(book.series_title || book.series_slug)} Reading Order</h2>
-  <div class="grid">
+  <div class="shelf-grid">
     ${seriesBooks
       .map((sb) => {
         const current = sb.book_id === book.book_id;
-        return `<article class="card">
+        return `<article class="shelf-card">
+      ${
+        sb.cover_path
+          ? `<div class="shelf-card-cover">${renderBook3d({
+              book: sb,
+              coverPath: sb.cover_path,
+              title: sb.title,
+              linkHref: `/books/${encodeURIComponent(sb.book_id)}`,
+            })}</div>`
+          : ""
+      }
       <div class="muted">Book ${escapeHtml(sb.number)} <span class="badge">${escapeHtml(formatBookStatus(sb.status))}</span></div>
       <h3><a href="/books/${escapeHtml(sb.book_id)}"${current ? ' aria-current="page"' : ""}>${escapeHtml(sb.title)}</a></h3>
       <p class="muted" style="margin-bottom:0;">${current ? "Currently viewing" : `<a href="/books/${escapeHtml(sb.book_id)}">View Book &rarr;</a>`}</p>
@@ -1985,9 +2610,11 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
 </section>`
       : "";
 
-  const content = `<article class="card">
-  ${book.cover_path ? `<div class="book-detail-grid">${coverHtml}${infoHtml}</div>` : infoHtml}
-</article>
+  const content = `<section class="full-bleed detail-hero-band" style="${heroBgStyle}">
+  <div class="container">
+    <div class="${book.cover_path ? "launch-hero-grid" : ""}">${coverHtml}${infoHtml}</div>
+  </div>
+</section>
 ${excerptSection}
 ${readingOrderSection}`;
 
@@ -2028,6 +2655,7 @@ ${readingOrderSection}`;
     ogType: "book",
     ogImage: book.cover_path || "",
     jsonLd: [bookLd, breadcrumbLd],
+    hasFullBleedTop: true,
   });
 }
 
@@ -2153,10 +2781,20 @@ export function renderAboutPage({ config, books = [], announcements = [] }) {
   const orderHtml = books.length
     ? `<section class="section">
   <h2>Series Reading Order</h2>
-  <div class="grid">
+  <div class="shelf-grid">
     ${books
       .map(
-        (b) => `<article class="card">
+        (b) => `<article class="shelf-card">
+      ${
+        b.cover_path
+          ? `<div class="shelf-card-cover">${renderBook3d({
+              book: b,
+              coverPath: b.cover_path,
+              title: b.title,
+              linkHref: `/books/${encodeURIComponent(b.book_id)}`,
+            })}</div>`
+          : ""
+      }
       <div class="muted">${escapeHtml(b.series_title || b.series_slug)} &middot; Book ${escapeHtml(b.number)} <span class="badge">${escapeHtml(formatBookStatus(b.status))}</span></div>
       <h3><a href="/books/${escapeHtml(b.book_id)}">${escapeHtml(b.title)}</a></h3>
       ${b.blurb ? `<p>${escapeHtml(b.blurb)}</p>` : ""}

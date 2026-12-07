@@ -19,6 +19,20 @@
       "enum": ["editorial-paper", "coastal-slate", "midnight-ink"]
     },
     "author_photo": {"type": ["string", "null"]},
+    "hero_image": {"type": ["string", "null"]},
+    "og_image": {"type": ["string", "null"]},
+    "praise": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["quote", "attribution"],
+        "properties": {
+          "quote": {"type": "string"},
+          "attribution": {"type": "string"},
+          "source": {"type": "string"}
+        }
+      }
+    },
     "author": {
       "type": "object",
       "required": ["name", "slug"],
@@ -58,6 +72,7 @@
         "title": {"type": "string"},
         "description": {"type": "string"},
         "asset_path": {"type": "string"},
+        "cover_path": {"type": ["string", "null"]},
         "tag": {"type": "string"},
         "cta_label": {"type": "string"}
       }

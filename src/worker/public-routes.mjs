@@ -227,6 +227,7 @@ export async function loadConfig(env, requestUrl) {
           title: String(rawMagnet.title || ""),
           description: String(rawMagnet.description || ""),
           asset_path: String(rawMagnet.asset_path || ""),
+          cover_path: String(rawMagnet.cover_path || ""),
           tag: String(rawMagnet.tag || "reader-magnet"),
           cta_label: String(rawMagnet.cta_label || "Send Me the Free Bonus"),
         }
@@ -247,8 +248,10 @@ export async function loadConfig(env, requestUrl) {
     newsletter_blurb: cfg.newsletter_blurb || "",
     theme,
     accent_color: resolvedAccent,
+    hero_image: String(cfg.hero_image || env?.HERO_IMAGE || ""),
     og_image: cfg.og_image || env?.OG_IMAGE || "",
     author_photo: authorPhoto,
+    praise: Array.isArray(cfg.praise) ? cfg.praise : [],
     demo_mode: isDemoMode(env),
     turnstile_site_key: String(env?.TURNSTILE_SITE_KEY || "").trim(),
     platforms: cfg?.platforms || {},
