@@ -224,7 +224,7 @@ export function renderLayout({
     </div>
     ${
       a.cta_label && a.cta_url
-        ? `<a class="btn btn-sm" href="${escapeHtml(a.cta_url)}">${escapeHtml(a.cta_label)}</a>`
+        ? `<a class="announcement-cta" href="${escapeHtml(a.cta_url)}">${escapeHtml(a.cta_label)} <span aria-hidden="true">&rarr;</span></a>`
         : ""
     }
   </div>
@@ -492,22 +492,86 @@ ${jsonLdScripts}
       background: var(--ink);
       color: var(--paper);
       font-family: var(--sans);
-      font-size: 0.9rem;
-      padding: 0.65rem 0;
+      font-size: 0.85rem;
+      line-height: 1.35;
+      padding: 0.5rem 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
-    .announcement-banner .btn {
-      background: var(--paper);
+    [data-theme="midnight-ink"] .announcement-banner {
+      background: var(--paper-alt);
       color: var(--ink);
-      border-color: var(--paper);
+      border-bottom-color: var(--rule);
+    }
+    [data-theme="midnight-ink"] .announcement-banner :focus-visible {
+      outline-color: var(--accent);
     }
     .announcement-inner {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem;
+      gap: 0.85rem;
     }
-    .announcement-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .announcement-copy {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 0.55rem;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .announcement-copy .eyebrow {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      background: rgba(255, 255, 255, 0.12);
+      color: inherit;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      font-size: 0.68rem;
+      padding: 0.16rem 0.52rem;
+    }
+    [data-theme="midnight-ink"] .announcement-copy .eyebrow {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--rule-strong);
+    }
+    .announcement-copy strong {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      font-weight: 700;
+    }
+    .announcement-body {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      opacity: 0.84;
+    }
+    .announcement-cta {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      min-height: 32px;
+      padding: 0.34rem 0.9rem;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-family: var(--sans);
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      text-decoration: none;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+      transition: transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease;
+    }
+    .announcement-cta:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+      text-decoration: none;
+    }
     .eyebrow {
       font-family: var(--sans);
       font-size: 0.72rem;
@@ -815,6 +879,10 @@ ${jsonLdScripts}
       border-bottom: 1px solid var(--rule);
     }
     @media (max-width: 760px) {
+      .announcement-copy .eyebrow,
+      .announcement-body { display: none; }
+      .announcement-copy strong { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 0.84rem; }
+      .announcement-cta { min-height: 36px; padding: 0.32rem 0.78rem; font-size: 0.8rem; }
       .container { width: calc(100% - 2rem); }
       .nav-links { display: none; }
       .press-menu-btn { display: inline-flex; }
