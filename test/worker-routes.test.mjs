@@ -1925,6 +1925,20 @@ test("Social Studio batch create, draft, edit/delete, publish-now, test-connecti
     const chartDashHtml = await chartDashRes.text();
     assert.match(chartDashHtml, /\/api\/dashboard\/chart\.js/);
     assert.match(chartDashHtml, /chart-ov-growth/);
+    assert.match(chartDashHtml, /https:\/\/plotlint\.com\/docs\/markdown/);
+    assert.match(chartDashHtml, /Syntax Cheat Sheet/);
+    assert.doesNotMatch(chartDashHtml, /markdownguide\.org/);
+
+    const studioBundleRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/social-studio.js"),
+      env,
+      {},
+    );
+    assert.equal(studioBundleRes.status, 200);
+    const studioBundleJs = await studioBundleRes.text();
+    assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-setup#bluesky/);
+    assert.match(studioBundleJs, /https:\/\/plotlint\.com\/docs\/channel-setup#ses/);
+    assert.doesNotMatch(studioBundleJs, /markdownguide\.org|docs\.x\.com|developers\.facebook\.com\/docs\/|resend\.com\/docs|docs\.aws\.amazon\.com/);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();

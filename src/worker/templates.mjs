@@ -1325,15 +1325,58 @@ ${jsonLdScripts}
     }
     .dash-md-bar {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
+      flex-direction: column;
       gap: 0.4rem;
       padding: 0.45rem 0.65rem;
       border: 1px solid var(--rule);
       border-bottom: none;
       border-radius: 10px 10px 0 0;
       background: var(--paper-alt);
+    }
+    .dash-md-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4rem;
+    }
+    .dash-md-links {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.65rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .dash-md-sheet {
+      border-top: 1px dashed var(--rule);
+      padding-top: 0.4rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .dash-md-sheet summary {
+      cursor: pointer;
+      color: var(--ink);
+      font-weight: 600;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .dash-md-sheet summary::-webkit-details-marker { display: none; }
+    .dash-md-sheet-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 0.35rem 0.65rem;
+      margin-top: 0.45rem;
+      padding: 0.45rem 0.55rem;
+      border-radius: 8px;
+      background: var(--card);
+      border: 1px solid var(--rule);
+    }
+    .dash-md-sheet-grid code {
+      color: var(--ink);
+      font-weight: 600;
     }
     .dash-md-bar + textarea {
       border-top-left-radius: 0 !important;
@@ -2764,6 +2807,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
 
   function renderMdToolbar(targetId, includeUnsubscribe, spoilerOutId) {
     return "<div class=\\"dash-md-bar\\">" +
+      "<div class=\\"dash-md-top\\">" +
       "<div class=\\"dash-md-actions\\">" +
       "<button type=\\"button\\" class=\\"dash-md-chip\\" data-md-insert=\\"bold\\" data-md-target=\\"" + esc(targetId) + "\\">Bold</button>" +
       "<button type=\\"button\\" class=\\"dash-md-chip\\" data-md-insert=\\"italic\\" data-md-target=\\"" + esc(targetId) + "\\">Italic</button>" +
@@ -2771,7 +2815,18 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       (includeUnsubscribe ? "<button type=\\"button\\" class=\\"dash-md-chip\\" data-md-insert=\\"unsub\\" data-md-target=\\"" + esc(targetId) + "\\">+ Unsubscribe Link</button>" : "") +
       "<button type=\\"button\\" class=\\"dash-md-chip\\" data-check-spoiler-target=\\"" + esc(targetId) + "\\" data-check-spoiler-out=\\"" + esc(spoilerOutId || "") + "\\">Check Spoiler Guard</button>" +
       "</div>" +
-      "<a href=\\"https://www.markdownguide.org/basic-syntax/\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" style=\\"font-size:0.78rem;font-weight:600;\\">Markdown Guide &#8599;</a>" +
+      "<div class=\\"dash-md-links\\">" +
+      "<a href=\\"https://plotlint.com/docs/markdown\\" target=\\"_blank\\" rel=\\"noopener\\">Markdown Guide &#8599;</a>" +
+      "</div></div>" +
+      "<details class=\\"dash-md-sheet\\"><summary>Syntax Cheat Sheet &#9662;</summary>" +
+      "<div class=\\"dash-md-sheet-grid\\">" +
+      "<div><code>**bold**</code> &rarr; <strong>bold</strong></div>" +
+      "<div><code>*italic*</code> &rarr; <em>italic</em></div>" +
+      "<div><code>[Label](https://...)</code> &rarr; Link</div>" +
+      "<div><code>## Heading</code> &rarr; Section heading</div>" +
+      "<div><code>&gt; Quote</code> &rarr; Pull quote</div>" +
+      (includeUnsubscribe ? "<div><code>{{unsubscribe_url}}</code> &rarr; Unsubscribe link</div>" : "<div><code>---</code> &rarr; Scene break line</div>") +
+      "</div></details>" +
       "</div>";
   }
 
@@ -3282,7 +3337,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ],
           [
             { label: "Blog Posts Guide", url: "https://plotlint.com/docs/press-dashboard#posts" },
-            { label: "Markdown Syntax Guide", url: "https://www.markdownguide.org/basic-syntax/" }
+            { label: "Markdown & Merge Tags Guide", url: "https://plotlint.com/docs/markdown" }
           ],
           false
         ) +
@@ -3338,7 +3393,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ],
           [
             { label: "Newsletters Guide", url: "https://plotlint.com/docs/press-dashboard#newsletters" },
-            { label: "Markdown & Merge Tags", url: "https://plotlint.com/docs/press-dashboard#markdown" }
+            { label: "Markdown & Merge Tags", url: "https://plotlint.com/docs/markdown" }
           ],
           false
         ) +
@@ -3399,7 +3454,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ],
           [
             { label: "Full Automations & Drip Guide", url: "https://plotlint.com/docs/press-dashboard#automations" },
-            { label: "Markdown & Merge Tags Guide", url: "https://plotlint.com/docs/press-dashboard#markdown" }
+            { label: "Markdown & Merge Tags Guide", url: "https://plotlint.com/docs/markdown" }
           ],
           true
         ) +

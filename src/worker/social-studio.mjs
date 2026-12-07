@@ -6,7 +6,9 @@ export const CHANNEL_ONBOARDING = {
     summary: "Direct publishing, image uploads, and reader reply sync via an AT Protocol App Password.",
     docsLabel: "Create App Password in Bluesky",
     docsUrl: "https://bsky.app/settings/app-passwords",
-    extraLinks: [],
+    extraLinks: [
+      { label: "PlotLint Bluesky Setup Guide", url: "https://plotlint.com/docs/channel-setup#bluesky" }
+    ],
     steps: [
       "Sign in to Bluesky and open Settings -> Privacy and Security -> App Passwords.",
       "Select Add App Password, name it \"PlotLint\", and leave Allow access to direct messages unchecked.",
@@ -28,7 +30,7 @@ export const CHANNEL_ONBOARDING = {
     docsLabel: "Open X Developer Portal",
     docsUrl: "https://developer.x.com/en/portal/dashboard",
     extraLinks: [
-      { label: "X OAuth 1.0a Documentation", url: "https://docs.x.com/fundamentals/authentication/overview" }
+      { label: "PlotLint X Setup Guide", url: "https://plotlint.com/docs/channel-setup#x" }
     ],
     steps: [
       "Open the X Developer Portal, select your Project & App, and go to Keys and tokens.",
@@ -54,7 +56,7 @@ export const CHANNEL_ONBOARDING = {
     docsUrl: "https://developers.facebook.com/apps/",
     extraLinks: [
       { label: "Graph API Explorer", url: "https://developers.facebook.com/tools/explorer/" },
-      { label: "Instagram Platform Docs", url: "https://developers.facebook.com/docs/instagram-platform" }
+      { label: "PlotLint Instagram Setup Guide", url: "https://plotlint.com/docs/channel-setup#instagram" }
     ],
     steps: [
       "Switch your Instagram profile to a Creator or Business account and link it to a Facebook Page.",
@@ -86,7 +88,7 @@ export const CHANNEL_ONBOARDING = {
     docsUrl: "https://developers.facebook.com/apps/",
     extraLinks: [
       { label: "Graph API Explorer", url: "https://developers.facebook.com/tools/explorer/" },
-      { label: "Facebook Page API Docs", url: "https://developers.facebook.com/docs/graph-api/reference/page/" }
+      { label: "PlotLint Facebook Setup Guide", url: "https://plotlint.com/docs/channel-setup#facebook" }
     ],
     steps: [
       "Open the Graph API Explorer for your Meta App and request pages_manage_posts and pages_read_engagement.",
@@ -114,10 +116,10 @@ export const CHANNEL_ONBOARDING = {
     name: "Threads",
     category: "social",
     summary: "Text updates and image posts via Meta's Threads Graph API.",
-    docsLabel: "Read Threads API Docs",
-    docsUrl: "https://developers.facebook.com/docs/threads",
+    docsLabel: "Open Meta App Dashboard",
+    docsUrl: "https://developers.facebook.com/apps/",
     extraLinks: [
-      { label: "Open Meta App Dashboard", url: "https://developers.facebook.com/apps/" }
+      { label: "PlotLint Threads Setup Guide", url: "https://plotlint.com/docs/channel-setup#threads" }
     ],
     steps: [
       "Create or open a Meta App with the Threads API use case enabled.",
@@ -141,7 +143,7 @@ export const CHANNEL_ONBOARDING = {
     docsUrl: "https://resend.com/api-keys",
     extraLinks: [
       { label: "Verify Sending Domain", url: "https://resend.com/domains" },
-      { label: "Resend Documentation", url: "https://resend.com/docs" }
+      { label: "PlotLint Resend Setup Guide", url: "https://plotlint.com/docs/channel-setup#resend" }
     ],
     steps: [
       "Create a Resend account and verify your sending domain under Domains (add the SPF & DKIM DNS records).",
@@ -164,7 +166,7 @@ export const CHANNEL_ONBOARDING = {
     docsUrl: "https://console.aws.amazon.com/ses/",
     extraLinks: [
       { label: "IAM Users Console", url: "https://console.aws.amazon.com/iam/home#/users" },
-      { label: "SES v2 SendEmail Reference", url: "https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html" }
+      { label: "PlotLint Amazon SES Setup Guide", url: "https://plotlint.com/docs/channel-setup#ses" }
     ],
     steps: [
       "Verify your sending domain or sender address in AWS SES and request Production Access (exit the SES sandbox).",
