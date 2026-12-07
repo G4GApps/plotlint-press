@@ -1,3 +1,187 @@
+export const CHANNEL_ONBOARDING = {
+  bluesky: {
+    id: "bluesky",
+    name: "Bluesky",
+    category: "social",
+    summary: "Direct publishing, image uploads, and reader reply sync via an AT Protocol App Password.",
+    docsLabel: "Create App Password in Bluesky",
+    docsUrl: "https://bsky.app/settings/app-passwords",
+    extraLinks: [],
+    steps: [
+      "Sign in to Bluesky and open Settings -> Privacy and Security -> App Passwords.",
+      "Select Add App Password, name it \"PlotLint\", and leave Allow access to direct messages unchecked.",
+      "Copy the generated 16-character password (xxxx-xxxx-xxxx-xxxx) before closing the dialog.",
+      "Paste your Bluesky handle (without @) and the App Password below, then click Test Connection."
+    ],
+    trustUse: "Used solely to sign in to bsky.social, upload promo images, publish posts you approve, and fetch/send public thread replies.",
+    trustNever: "Never reads your direct messages, changes your account password, follows or blocks users, or accesses private settings.",
+    fields: [
+      { key: "bluesky_handle", label: "Bluesky Handle", type: "text", secret: false, placeholder: "author.bsky.social" },
+      { key: "bluesky_app_password", label: "App Password", type: "password", secret: true, placeholder: "xxxx-xxxx-xxxx-xxxx" }
+    ]
+  },
+  x: {
+    id: "x",
+    name: "X (Twitter)",
+    category: "social",
+    summary: "Text and link post publishing signed with OAuth 1.0a user tokens.",
+    docsLabel: "Open X Developer Portal",
+    docsUrl: "https://developer.x.com/en/portal/dashboard",
+    extraLinks: [
+      { label: "X OAuth 1.0a Documentation", url: "https://docs.x.com/fundamentals/authentication/overview" }
+    ],
+    steps: [
+      "Open the X Developer Portal, select your Project & App, and go to Keys and tokens.",
+      "In App Settings -> User authentication settings, enable OAuth 1.0a with Read and write permissions.",
+      "Generate (or regenerate) your Consumer API Key & Secret and your Access Token & Secret.",
+      "Paste all four credentials below, save them, and run Test Connection to verify @username lookup."
+    ],
+    trustUse: "Used only to sign outbound POST /2/tweets requests with OAuth 1.0a and verify your @handle via /2/users/me.",
+    trustNever: "Never reads your home timeline, direct messages, bookmarks, or follower lists. (Note: X posts currently support text and link URLs without image uploads.)",
+    fields: [
+      { key: "x_api_key", label: "API Key (Consumer Key)", type: "password", secret: true, placeholder: "Consumer Key" },
+      { key: "x_api_secret", label: "API Secret (Consumer Secret)", type: "password", secret: true, placeholder: "Consumer Secret" },
+      { key: "x_access_token", label: "Access Token", type: "password", secret: true, placeholder: "Access Token" },
+      { key: "x_access_secret", label: "Access Token Secret", type: "password", secret: true, placeholder: "Access Token Secret" }
+    ]
+  },
+  instagram: {
+    id: "instagram",
+    name: "Instagram",
+    category: "social",
+    summary: "Single-image feed publishing for Professional Creator or Business accounts via Meta Graph API.",
+    docsLabel: "Open Meta App Dashboard",
+    docsUrl: "https://developers.facebook.com/apps/",
+    extraLinks: [
+      { label: "Graph API Explorer", url: "https://developers.facebook.com/tools/explorer/" },
+      { label: "Instagram Platform Docs", url: "https://developers.facebook.com/docs/instagram-platform" }
+    ],
+    steps: [
+      "Switch your Instagram profile to a Creator or Business account and link it to a Facebook Page.",
+      "In the Meta App Dashboard / Graph API Explorer, request instagram_basic and instagram_content_publish scopes.",
+      "Query GET /me/accounts and /{page-id}?fields=instagram_business_account to copy your numeric Instagram Business Account ID.",
+      "Generate a long-lived Meta Access Token, paste both values below, and save."
+    ],
+    trustUse: "Used only to create single-image media containers and publish approved posts to your Instagram Business account via graph.facebook.com/v21.0.",
+    trustNever: "Never accesses Instagram Direct Messages, follower lists, ad insights, or personal account data. Instagram requires an image or Promo Card on every post.",
+    sharedTokenGroup: "meta",
+    fields: [
+      { key: "ig_user_id", label: "Instagram Business Account ID", type: "text", secret: false, placeholder: "17841400000000000" },
+      {
+        key: "meta_access_token",
+        label: "Meta Access Token",
+        type: "password",
+        secret: true,
+        placeholder: "EAA...",
+        sharedNote: "Shared with Facebook Page if you connect both channels under the same Meta app."
+      }
+    ]
+  },
+  facebook: {
+    id: "facebook",
+    name: "Facebook Page",
+    category: "social",
+    summary: "Page updates, book links, and cover graphics published directly to your author Page.",
+    docsLabel: "Open Meta App Dashboard",
+    docsUrl: "https://developers.facebook.com/apps/",
+    extraLinks: [
+      { label: "Graph API Explorer", url: "https://developers.facebook.com/tools/explorer/" },
+      { label: "Facebook Page API Docs", url: "https://developers.facebook.com/docs/graph-api/reference/page/" }
+    ],
+    steps: [
+      "Open the Graph API Explorer for your Meta App and request pages_manage_posts and pages_read_engagement.",
+      "Call GET /me/accounts to find your author Page ID and exchange for a Page Access Token.",
+      "For unattended scheduled posts, extend the token to a long-lived token in Meta Access Token Tool.",
+      "Paste the Page ID and Meta Access Token below, then verify with Test Connection."
+    ],
+    trustUse: "Used only to publish posts, links, and photos to /{pageId}/feed or /{pageId}/photos via graph.facebook.com/v21.0.",
+    trustNever: "Never posts to your personal Facebook profile, reads private Messenger threads, or touches ad campaigns.",
+    sharedTokenGroup: "meta",
+    fields: [
+      { key: "meta_page_id", label: "Facebook Page ID", type: "text", secret: false, placeholder: "102938475610" },
+      {
+        key: "meta_access_token",
+        label: "Meta Access Token",
+        type: "password",
+        secret: true,
+        placeholder: "EAA...",
+        sharedNote: "Shared with Instagram if you connect both channels under the same Meta app."
+      }
+    ]
+  },
+  threads: {
+    id: "threads",
+    name: "Threads",
+    category: "social",
+    summary: "Text updates and image posts via Meta's Threads Graph API.",
+    docsLabel: "Read Threads API Docs",
+    docsUrl: "https://developers.facebook.com/docs/threads",
+    extraLinks: [
+      { label: "Open Meta App Dashboard", url: "https://developers.facebook.com/apps/" }
+    ],
+    steps: [
+      "Create or open a Meta App with the Threads API use case enabled.",
+      "Authorize threads_basic and threads_content_publish scopes for your Threads profile.",
+      "Copy your numeric Threads User ID (from /me) and long-lived Threads Access Token.",
+      "Paste both values below, save, and test the connection."
+    ],
+    trustUse: "Used only to create media containers and publish approved posts via graph.threads.net/v1.0.",
+    trustNever: "Never reads direct messages, hidden mentions, or follower graphs.",
+    fields: [
+      { key: "threads_user_id", label: "Threads User ID", type: "text", secret: false, placeholder: "2481920394" },
+      { key: "threads_access_token", label: "Threads Access Token", type: "password", secret: true, placeholder: "THAA..." }
+    ]
+  },
+  resend: {
+    id: "resend",
+    name: "Resend",
+    category: "email",
+    summary: "Developer-friendly transactional and newsletter email delivery with simple domain DNS verification.",
+    docsLabel: "Create Resend API Key",
+    docsUrl: "https://resend.com/api-keys",
+    extraLinks: [
+      { label: "Verify Sending Domain", url: "https://resend.com/domains" },
+      { label: "Resend Documentation", url: "https://resend.com/docs" }
+    ],
+    steps: [
+      "Create a Resend account and verify your sending domain under Domains (add the SPF & DKIM DNS records).",
+      "Open API Keys -> Create API Key, name it \"PlotLint\", and grant Sending access for your verified domain.",
+      "Copy the key (starts with re_) — Resend only displays it once.",
+      "Paste the key below, save, and send yourself a test email to confirm inbox delivery."
+    ],
+    trustUse: "Used exclusively to send newsletter issues, double-opt-in confirmations, welcome emails, and reader magnet links via POST api.resend.com/emails.",
+    trustNever: "Never reads incoming emails, alters DNS settings, or shares subscriber addresses with third parties.",
+    fields: [
+      { key: "resend_api_key", label: "Resend API Key", type: "password", secret: true, placeholder: "re_..." }
+    ]
+  },
+  ses: {
+    id: "ses",
+    name: "Amazon SES",
+    category: "email",
+    summary: "High-volume, low-cost newsletter sending directly from your own AWS account using SigV4.",
+    docsLabel: "Open AWS SES Console",
+    docsUrl: "https://console.aws.amazon.com/ses/",
+    extraLinks: [
+      { label: "IAM Users Console", url: "https://console.aws.amazon.com/iam/home#/users" },
+      { label: "SES v2 SendEmail Reference", url: "https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html" }
+    ],
+    steps: [
+      "Verify your sending domain or sender address in AWS SES and request Production Access (exit the SES sandbox).",
+      "In AWS IAM, create a dedicated user with a custom policy allowing only ses:SendEmail on your verified identity.",
+      "Generate an IAM Access Key ID and Secret Access Key (Third-party service usage).",
+      "Enter both keys plus your SES AWS Region (e.g. us-east-1) below, save, and send a test email."
+    ],
+    trustUse: "Signs outbound HTTPS calls to /v2/email/outbound-emails in your selected AWS region using AWS Signature Version 4.",
+    trustNever: "Never invokes EC2, S3, billing, or IAM APIs. Restricting your IAM policy solely to ses:SendEmail is strongly recommended.",
+    fields: [
+      { key: "ses_access_key_id", label: "AWS Access Key ID", type: "password", secret: true, placeholder: "AKIA..." },
+      { key: "ses_secret_access_key", label: "AWS Secret Access Key", type: "password", secret: true, placeholder: "AWS Secret Key" },
+      { key: "ses_region", label: "AWS Region", type: "text", secret: false, placeholder: "us-east-1" }
+    ]
+  }
+};
+
 export const SOCIAL_STUDIO_CSS = `
   .ss-root {
     --ss-bg: var(--paper, var(--bg-paper, #faf7f2));
@@ -10,6 +194,7 @@ export const SOCIAL_STUDIO_CSS = `
     --ss-accent: var(--accent, #b83630);
     --ss-accent-ink: var(--accent-ink, #ffffff);
     --ss-sage: var(--sage, var(--teal, #246a52));
+    --ss-sage-ink: #ffffff;
     --ss-sage-soft: var(--sage-soft, var(--teal-soft, #e7f4ee));
     --ss-danger: var(--danger, var(--err-fg, #b42318));
     --ss-danger-soft: var(--err-bg, #fee2e2);
@@ -22,11 +207,23 @@ export const SOCIAL_STUDIO_CSS = `
     color: var(--ss-ink);
   }
   [data-theme="midnight-ink"] .ss-root {
+    --ss-sage-ink: #121519;
     --ss-danger-soft: #3a1818;
     --ss-warn: #fcd34d;
     --ss-warn-soft: #33270e;
   }
   .ss-root *, .ss-root *::before, .ss-root *::after { box-sizing: border-box; }
+  .ss-root .sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+  }
   .ss-sandbox-bar {
     display: flex;
     flex-wrap: wrap;
@@ -115,14 +312,18 @@ export const SOCIAL_STUDIO_CSS = `
   }
   .ss-chan-pill:hover { border-color: var(--ss-accent); }
   .ss-dot {
-    width: 8px;
-    height: 8px;
+    width: 9px;
+    height: 9px;
     border-radius: 999px;
     background: var(--ss-muted);
+    box-shadow: 0 0 0 1.5px currentColor;
     display: inline-block;
     flex-shrink: 0;
   }
-  .ss-dot.is-on { background: var(--ss-sage); }
+  .ss-dot.is-on {
+    background: var(--ss-sage);
+    box-shadow: 0 0 0 1.5px var(--ss-surface);
+  }
   .ss-toast-bar {
     margin-bottom: 0.75rem;
     padding: 0.65rem 0.9rem;
@@ -167,7 +368,12 @@ export const SOCIAL_STUDIO_CSS = `
   .ss-btn-sage {
     background: var(--ss-sage);
     border-color: var(--ss-sage);
-    color: #ffffff;
+    color: var(--ss-sage-ink);
+  }
+  .ss-btn-sm {
+    min-height: 38px;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.82rem;
   }
   .ss-btn-danger {
     background: var(--ss-surface);
@@ -459,7 +665,10 @@ export const SOCIAL_STUDIO_CSS = `
     flex-direction: column;
     gap: 0.3rem;
   }
-  .ss-cal-cell.is-out { background: var(--ss-surface-alt); opacity: 0.72; }
+  .ss-cal-cell.is-out {
+    background: var(--ss-surface-alt);
+    color: var(--ss-muted);
+  }
   .ss-cal-cell.is-today { box-shadow: inset 0 0 0 2px var(--ss-accent); }
   .ss-cal-cell.is-drop { background: var(--ss-sage-soft); outline: 2px dashed var(--ss-sage); }
   .ss-cal-daytop {
@@ -481,6 +690,10 @@ export const SOCIAL_STUDIO_CSS = `
     font-weight: 700;
     cursor: pointer;
     line-height: 1;
+  }
+  @media (max-width: 767px) {
+    .ss-btn-sm { min-height: 44px; padding: 0.45rem 0.85rem; font-size: 0.86rem; }
+    .ss-cal-add { min-width: 44px; min-height: 44px; }
   }
   .ss-cal-add:hover { background: var(--ss-accent); color: var(--ss-accent-ink); border-color: var(--ss-accent); }
   .ss-cal-chip {
@@ -626,10 +839,162 @@ export const SOCIAL_STUDIO_CSS = `
     object-fit: cover;
     border-radius: 6px;
   }
+  .pl-chan-card {
+    background: var(--ss-surface);
+    border: 1px solid var(--ss-border);
+    border-radius: 12px;
+    padding: 1.15rem;
+    display: grid;
+    gap: 0.85rem;
+    color: var(--ss-ink);
+  }
+  .pl-chan-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.6rem;
+  }
+  .pl-chan-title {
+    margin: 0;
+    font-family: var(--ss-serif);
+    font-size: 1.14rem;
+    line-height: 1.25;
+  }
+  .pl-chan-summary {
+    margin: 0.25rem 0 0;
+    color: var(--ss-muted);
+    font-size: 0.88rem;
+    line-height: 1.45;
+  }
+  .pl-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.24rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid var(--ss-border-strong);
+    background: var(--ss-surface-alt);
+    color: var(--ss-ink);
+    white-space: nowrap;
+  }
+  .pl-status-pill.is-connected {
+    background: var(--ss-sage-soft);
+    border-color: var(--ss-sage);
+    color: var(--ss-sage);
+  }
+  .pl-status-pill.is-error {
+    background: var(--ss-danger-soft);
+    border-color: var(--ss-danger);
+    color: var(--ss-danger);
+  }
+  .pl-trust-note {
+    background: var(--ss-surface-alt);
+    border: 1px solid var(--ss-border);
+    border-left: 3px solid var(--ss-sage);
+    border-radius: 8px;
+    padding: 0.7rem 0.85rem;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    display: grid;
+    gap: 0.3rem;
+  }
+  .pl-guide-box {
+    border: 1px solid var(--ss-border);
+    border-radius: 9px;
+    background: var(--ss-bg);
+    padding: 0.65rem 0.85rem;
+  }
+  .pl-guide-box summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.88rem;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 36px;
+  }
+  .pl-guide-box summary::-webkit-details-marker { display: none; }
+  .pl-guide-box summary::after { content: "▾"; font-size: 0.85rem; color: var(--ss-muted); }
+  .pl-guide-box[open] summary::after { content: "▴"; }
+  .pl-guide-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin: 0.6rem 0 0.45rem;
+    font-size: 0.86rem;
+  }
+  .pl-guide-links a {
+    color: var(--ss-accent);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .pl-guide-steps {
+    margin: 0.35rem 0 0;
+    padding-left: 1.25rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--ss-ink);
+  }
+  .pl-guide-steps li { margin-bottom: 0.25rem; }
+  .pl-field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.75rem;
+  }
+  .pl-field-item {
+    display: grid;
+    gap: 0.3rem;
+    align-content: start;
+  }
+  .pl-field-item label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ss-ink);
+  }
+  .pl-field-hint {
+    font-size: 0.78rem;
+    color: var(--ss-muted);
+    line-height: 1.35;
+  }
+  .pl-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding-top: 0.25rem;
+  }
+  .pl-card-actions-main {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .pl-disconnect-confirm {
+    padding: 0.75rem 0.85rem;
+    border-radius: 8px;
+    border: 1px solid var(--ss-danger);
+    background: var(--ss-danger-soft);
+    color: var(--ss-ink);
+    font-size: 0.85rem;
+    display: grid;
+    gap: 0.5rem;
+  }
 `;
+
+const SERIALIZED_ONBOARDING = JSON.stringify(CHANNEL_ONBOARDING).replace(/<\/script/gi, "<\\/script");
 
 export const SOCIAL_STUDIO_JS = `(function (global) {
   "use strict";
+
+  var CHANNEL_ONBOARDING = ${SERIALIZED_ONBOARDING};
+  global.PlotLintChannelOnboarding = CHANNEL_ONBOARDING;
 
   var PLATFORMS = [
     { id: "bluesky", label: "Bluesky", limit: 300, supportsLinkCard: true, supportsMedia: true, hint: "Open social web (App Password)" },
@@ -891,7 +1256,175 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
     ctx.fillText(opts.footerUrl || "", textX, canvas.height - pad - 12, textW);
   }
 
+  function isChannelConfigured(channelId, keysList) {
+    var map = {};
+    (keysList || []).forEach(function (k) { map[k.key] = k; });
+    var has = function (k) { return Boolean(map[k] && map[k].configured); };
+    var metaToken = has("meta_access_token") || has("social_facebook") || has("social_instagram");
+    if (channelId === "bluesky") return Boolean((has("bluesky_handle") && has("bluesky_app_password")) || has("social_bluesky"));
+    if (channelId === "x") return Boolean((has("x_api_key") && has("x_api_secret") && has("x_access_token") && has("x_access_secret")) || has("social_x"));
+    if (channelId === "threads") return Boolean((has("threads_user_id") && has("threads_access_token")) || has("social_threads"));
+    if (channelId === "facebook") return Boolean(has("meta_page_id") && metaToken);
+    if (channelId === "instagram") return Boolean(has("ig_user_id") && metaToken);
+    if (channelId === "resend") return Boolean(has("resend_api_key"));
+    if (channelId === "ses") return Boolean(has("ses_access_key_id") && has("ses_secret_access_key"));
+    return false;
+  }
+
+  function getChannelClearKeys(channelId) {
+    if (channelId === "bluesky") return ["bluesky_handle", "bluesky_app_password"];
+    if (channelId === "x") return ["x_api_key", "x_api_secret", "x_access_token", "x_access_secret"];
+    if (channelId === "threads") return ["threads_user_id", "threads_access_token", "threads_token_refreshed_at"];
+    if (channelId === "facebook") return ["meta_page_id", "meta_access_token", "meta_token_refreshed_at"];
+    if (channelId === "instagram") return ["ig_user_id", "meta_access_token", "meta_token_refreshed_at"];
+    if (channelId === "resend") return ["resend_api_key"];
+    if (channelId === "ses") return ["ses_access_key_id", "ses_secret_access_key", "ses_region"];
+    return [];
+  }
+
+  function renderChannelCardHtml(channelId, opts) {
+    var o = opts || {};
+    var ch = CHANNEL_ONBOARDING[channelId];
+    if (!ch) return "";
+    var keysList = Array.isArray(o.keys) ? o.keys : [];
+    var keyMap = {};
+    keysList.forEach(function (k) { keyMap[k.key] = k; });
+    var configured = Boolean(isChannelConfigured(channelId, keysList) || (o.testResult && o.testResult.ok));
+    var hasDbKey = ch.fields.some(function (f) {
+      var info = keyMap[f.key];
+      return Boolean(info && info.configured && info.source !== "env");
+    }) || Boolean(keyMap["social_" + channelId] && keyMap["social_" + channelId].configured);
+    var hasEnvOnly = configured && !hasDbKey && ch.fields.some(function (f) {
+      var info = keyMap[f.key];
+      return Boolean(info && info.configured && info.source === "env");
+    });
+    var headTag = o.headingTag || "h3";
+    var idPrefix = o.prefix || ("pl-chan-" + channelId);
+    var testRes = o.testResult || null;
+
+    var statusCls = configured ? "is-connected" : (testRes && testRes.ok === false ? "is-error" : "");
+    var statusLabel = hasEnvOnly ? "Server Env" : (configured ? "Connected" : (testRes && testRes.ok === false ? "Error" : "Not connected"));
+    var updatedNote = "";
+    ch.fields.forEach(function (f) {
+      if (!updatedNote && keyMap[f.key] && keyMap[f.key].updated_at) {
+        updatedNote = keyMap[f.key].updated_at;
+      }
+    });
+
+    var linksHtml = "<a href=\\"" + esc(ch.docsUrl) + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\">" + esc(ch.docsLabel) + " &#8599;</a>" +
+      (ch.extraLinks || []).map(function (lnk) {
+        return "<a href=\\"" + esc(lnk.url) + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\">" + esc(lnk.label) + " &#8599;</a>";
+      }).join("");
+
+    var guideHtml = (o.showGuide === false) ? "" : (
+      "<details class=\\"pl-guide-box\\"" + (configured ? "" : " open") + ">" +
+      "<summary>How to get your " + esc(ch.name) + " credentials (" + ch.steps.length + " steps)</summary>" +
+      "<div class=\\"pl-guide-links\\">" + linksHtml + "</div>" +
+      "<ol class=\\"pl-guide-steps\\">" +
+      ch.steps.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") +
+      "</ol>" +
+      "</details>"
+    );
+
+    var trustExtra = "";
+    if (o.isDemo) {
+      trustExtra = "<div><strong>Storage:</strong> Demo Sandbox — entries stay in browser memory for testing; production sites encrypt every key at rest with AES-256-GCM.</div>";
+    } else if (hasEnvOnly) {
+      trustExtra = "<div><strong>Storage:</strong> Loaded from Worker environment secrets on this deployment.</div>";
+    } else if (o.encryptionActive === false) {
+      trustExtra = "<div style=\\"color:var(--ss-danger);font-weight:600;\\">Security notice: SETTINGS_ENCRYPTION_KEY is not set on this server, so secrets cannot be encrypted at rest until configured.</div>";
+    } else {
+      trustExtra = "<div><strong>Storage:</strong> Encrypted at rest with AES-256-GCM before saving to your database.</div>";
+    }
+
+    var trustHtml = (o.showTrust === false) ? "" : (
+      "<div class=\\"pl-trust-note\\">" +
+      "<div><strong>How PlotLint uses this key:</strong> " + esc(ch.trustUse) + "</div>" +
+      "<div><strong>What we never do:</strong> " + esc(ch.trustNever) + "</div>" +
+      trustExtra +
+      "</div>"
+    );
+
+    var fieldsHtml = ch.fields.map(function (f) {
+      var info = keyMap[f.key];
+      var inputId = idPrefix + "-" + f.key;
+      var placeholder = f.placeholder || "";
+      if (info && info.configured) {
+        placeholder = "Saved (" + (info.hint || "configured") + ") \u2014 leave blank to keep";
+      }
+      var acAttr = f.secret ? " autocomplete=\\"off\\"" : "";
+      var statusHint = info && info.configured
+        ? (info.source === "env" ? "Configured via server environment secret." : "Saved (" + esc(info.hint || "configured") + "). Enter a new value to replace.")
+        : "";
+      return "<div class=\\"pl-field-item\\">" +
+        "<label for=\\"" + esc(inputId) + "\\">" + esc(f.label) + "</label>" +
+        "<input id=\\"" + esc(inputId) + "\\" type=\\"" + esc(f.type || "text") + "\\" name=\\"" + esc(f.key) + "\\" placeholder=\\"" + esc(placeholder) + "\\"" + acAttr + ">" +
+        (statusHint ? "<span class=\\"pl-field-hint\\">" + statusHint + "</span>" : "") +
+        (f.sharedNote ? "<span class=\\"pl-field-hint\\">" + esc(f.sharedNote) + "</span>" : "") +
+        "</div>";
+    }).join("");
+
+    var testResultHtml = testRes
+      ? "<div class=\\"ss-guard-box" + (testRes.ok ? "" : " is-blocked") + "\\" role=\\"status\\" aria-live=\\"polite\\">" +
+        (testRes.ok
+          ? (testRes.message ? esc(testRes.message) : "Connected as " + esc(testRes.account || ch.name))
+          : esc(testRes.error || "Connection test failed")) +
+        "</div>"
+      : "";
+
+    var showDisc = o.showDisconnect !== false && (hasDbKey || (o.isDemo && configured));
+    var confirmVisible = Boolean(o.disconnectConfirmOpen);
+    var sharedWarn = ch.sharedTokenGroup === "meta"
+      ? " Facebook Page and Instagram share the same Meta Access Token; disconnecting clears the shared token for both unless re-entered."
+      : "";
+
+    var disconnectHtml = showDisc
+      ? "<button type=\\"button\\" class=\\"ss-btn ss-btn-danger\\" data-chan-disconnect-open=\\"" + esc(channelId) + "\\">Disconnect</button>"
+      : "";
+
+    var disconnectConfirmHtml = showDisc
+      ? "<div class=\\"pl-disconnect-confirm\\" data-chan-confirm=\\"" + esc(channelId) + "\\"" + (confirmVisible ? "" : " hidden") + ">" +
+        "<div><strong>Clear saved keys for " + esc(ch.name) + "?</strong>" + esc(sharedWarn) + "</div>" +
+        "<div style=\\"display:flex;flex-wrap:wrap;gap:0.5rem;\\">" +
+        "<button type=\\"button\\" class=\\"ss-btn ss-btn-danger ss-btn-sm\\" data-chan-disconnect-confirm=\\"" + esc(channelId) + "\\">Confirm Disconnect</button>" +
+        "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\" data-chan-disconnect-cancel=\\"" + esc(channelId) + "\\">Cancel</button>" +
+        "</div></div>"
+      : "";
+
+    return "<article class=\\"pl-chan-card\\" data-pl-channel-card=\\"" + esc(channelId) + "\\">" +
+      (o.showHeader === false ? "" : (
+        "<div class=\\"pl-chan-head\\">" +
+        "<div><" + headTag + " class=\\"pl-chan-title\\">" + esc(ch.name) + "</" + headTag + ">" +
+        "<p class=\\"pl-chan-summary\\">" + esc(ch.summary) + "</p>" +
+        (updatedNote ? "<p class=\\"pl-field-hint\\" style=\\"margin:0.25rem 0 0;\\">Last updated: " + esc(updatedNote) + "</p>" : "") +
+        "</div>" +
+        "<span class=\\"pl-status-pill " + statusCls + "\\">" + esc(statusLabel) + "</span>" +
+        "</div>"
+      )) +
+      (o.extraNotice ? "<div class=\\"pl-field-hint\\">" + esc(o.extraNotice) + "</div>" : "") +
+      trustHtml +
+      guideHtml +
+      testResultHtml +
+      "<form class=\\"pl-chan-form\\" data-channel-form=\\"" + esc(channelId) + "\\" style=\\"display:grid;gap:0.75rem;\\">" +
+      "<div class=\\"pl-field-grid\\">" + fieldsHtml + "</div>" +
+      (o.extraFieldsHtml || "") +
+      "<div class=\\"pl-card-actions\\">" +
+      "<div class=\\"pl-card-actions-main\\">" +
+      "<button type=\\"submit\\" class=\\"ss-btn\\">" + esc(o.saveLabel || "Save Credentials") + "</button>" +
+      "<button type=\\"button\\" class=\\"ss-btn ss-btn-sage\\" data-chan-test=\\"" + esc(channelId) + "\\">" + esc(o.testLabel || "Test Connection") + "</button>" +
+      "</div>" +
+      disconnectHtml +
+      "</div>" +
+      disconnectConfirmHtml +
+      "</form>" +
+      "</article>";
+  }
+
   global.PlotLintSocialStudio = {
+    renderChannelCardHtml: renderChannelCardHtml,
+    isChannelConfigured: isChannelConfigured,
+    getChannelClearKeys: getChannelClearKeys,
+    CHANNEL_ONBOARDING: CHANNEL_ONBOARDING,
     mount: async function mount(container, adapter) {
       if (!container) return;
       var limits = Object.assign({ bluesky: 300, x: 280, threads: 500, facebook: 2000, instagram: 2200 }, adapter.platformLimits || {});
@@ -1194,7 +1727,7 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
           "</div>" +
           "<div class=\\"ss-chip-row\\" style=\\"margin-bottom:0;\\">" +
           templates.map(function (t) {
-            return "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" style=\\"min-height:38px;padding:0.3rem 0.65rem;font-size:0.8rem;\\" data-tpl-id=\\"" + esc(t.id) + "\\">" + esc(t.label) + "</button>";
+            return "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\" data-tpl-id=\\"" + esc(t.id) + "\\">" + esc(t.label) + "</button>";
           }).join("") +
           "</div></div>" +
 
@@ -1213,12 +1746,13 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
           (state.mediaUrl
             ? "<img class=\\"ss-media-thumb\\" src=\\"" + esc(state.mediaUrl) + "\\" alt=\\"Selected media\\">" +
               "<div style=\\"flex:1 1 160px;min-width:0;\\"><div style=\\"font-weight:600;font-size:0.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;\\">Image attached</div>" +
-              "<button type=\\"button\\" id=\\"ss-clear-media-btn\\" class=\\"ss-btn ss-btn-outline\\" style=\\"margin-top:0.3rem;min-height:36px;padding:0.25rem 0.6rem;font-size:0.78rem;\\">Remove</button></div>"
+              "<button type=\\"button\\" id=\\"ss-clear-media-btn\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\" style=\\"margin-top:0.3rem;\\">Remove</button></div>"
             : "<div style=\\"flex:1 1 180px;font-size:0.86rem;color:var(--ss-muted);\\">Attach a book cover, upload an image, or design a Promo Card.</div>") +
           "<div style=\\"display:flex;flex-wrap:wrap;gap:0.4rem;\\">" +
           "<button type=\\"button\\" id=\\"ss-open-media-btn\\" class=\\"ss-btn ss-btn-outline\\">Pick Cover / Media</button>" +
           "<button type=\\"button\\" id=\\"ss-goto-cards-btn\\" class=\\"ss-btn ss-btn-outline\\">Create Promo Card</button>" +
-          "<label class=\\"ss-btn ss-btn-outline\\" style=\\"margin:0;\\">Upload Image<input type=\\"file\\" id=\\"ss-file-upload\\" accept=\\"image/*\\" style=\\"display:none;\\"></label>" +
+          "<button type=\\"button\\" id=\\"ss-upload-trigger-btn\\" class=\\"ss-btn ss-btn-outline\\">Upload Image</button>" +
+          "<input type=\\"file\\" id=\\"ss-file-upload\\" accept=\\"image/*\\" hidden>" +
           "</div></div>" +
           "<label style=\\"display:grid;gap:0.25rem;margin-bottom:0.85rem;font-size:0.84rem;font-weight:600;\\">Link URL (optional — becomes rich link card on Bluesky/Facebook)" +
           "<input type=\\"url\\" id=\\"ss-link-url\\" value=\\"" + esc(state.linkUrl) + "\\" placeholder=\\"https://...\\"></label>" +
@@ -1368,10 +1902,10 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
               "<span style=\\"font-size:0.84rem;color:var(--ss-muted);\\">" + esc(formatFriendlyTime(p.post_at)) + "</span>" +
               "</div>" +
               "<div style=\\"display:flex;flex-wrap:wrap;gap:0.4rem;\\">" +
-              "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" style=\\"min-height:38px;padding:0.3rem 0.65rem;font-size:0.8rem;\\" data-open-post=\\"" + esc(p.id) + "\\">Edit</button>" +
-              (p.status !== "posted" ? "<button type=\\"button\\" class=\\"ss-btn\\" style=\\"min-height:38px;padding:0.3rem 0.65rem;font-size:0.8rem;\\" data-publish-now=\\"" + esc(p.id) + "\\">Publish Now</button>" : "") +
-              "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" style=\\"min-height:38px;padding:0.3rem 0.65rem;font-size:0.8rem;\\" data-dup-post=\\"" + esc(p.id) + "\\">Duplicate</button>" +
-              "<button type=\\"button\\" class=\\"ss-btn ss-btn-danger\\" style=\\"min-height:38px;padding:0.3rem 0.65rem;font-size:0.8rem;\\" data-del-post=\\"" + esc(p.id) + "\\">Delete</button>" +
+              "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\" data-open-post=\\"" + esc(p.id) + "\\">Edit</button>" +
+              (p.status !== "posted" ? "<button type=\\"button\\" class=\\"ss-btn ss-btn-sm\\" data-publish-now=\\"" + esc(p.id) + "\\">Publish Now</button>" : "") +
+              "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\" data-dup-post=\\"" + esc(p.id) + "\\">Duplicate</button>" +
+              "<button type=\\"button\\" class=\\"ss-btn ss-btn-danger ss-btn-sm\\" data-del-post=\\"" + esc(p.id) + "\\">Delete</button>" +
               "</div></div>" +
               "<div class=\\"ss-q-main\\">" +
               (p.media_url ? "<img class=\\"ss-media-thumb\\" src=\\"" + esc(p.media_url) + "\\" alt=\\"\\">" : "") +
@@ -1437,11 +1971,12 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
               "<div id=\\"ss-reply-guard\\" class=\\"ss-guard-box is-idle\\">Spoiler Guard ready.</div>" +
               (selected.error ? "<div class=\\"ss-guard-box is-blocked\\">" + esc(selected.error) + "</div>" : "") +
               "<div style=\\"display:flex;flex-wrap:wrap;gap:0.45rem;\\">" +
-              "<button type=\\"button\\" class=\\"ss-btn\\" data-rep-action=\\"send_now\\">Approve &amp; Send Now</button>" +
+              "<button type=\\"button\\" class=\\"ss-btn\\" data-rep-action=\\"send_now\\"" + ((selected.platform || "bluesky") !== "bluesky" ? " disabled aria-disabled=\\"true\\" title=\\"Direct reply sending is supported for Bluesky\\"" : "") + ">Approve &amp; Send Now</button>" +
               "<button type=\\"button\\" class=\\"ss-btn ss-btn-sage\\" data-rep-action=\\"approve\\">Queue Reply</button>" +
               "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" data-rep-action=\\"hold\\">Hold</button>" +
               "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" data-rep-action=\\"skip\\">Skip</button>" +
-              "</div>"
+              "</div>" +
+              ((selected.platform || "bluesky") !== "bluesky" ? "<div class=\\"pl-field-hint\\" style=\\"margin-top:0.35rem;\\">Direct reply sending is currently supported for Bluesky only; use Queue Reply or copy text to respond directly on " + esc(selected.platform) + ".</div>" : "")
             : "<p style=\\"color:var(--ss-muted);\\">Select a reader reply from the list to respond.</p>") +
           "</div></div></div>";
       }
@@ -1480,8 +2015,8 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
 
       function renderModals() {
         if (state.modalMediaOpen) {
-          return "<div class=\\"ss-modal-backdrop\\" role=\\"dialog\\" aria-modal=\\"true\\" aria-label=\\"Choose image or cover\\">" +
-            "<div class=\\"ss-modal\\">" +
+          return "<div class=\\"ss-modal-backdrop\\">" +
+            "<div class=\\"ss-modal\\" role=\\"dialog\\" aria-modal=\\"true\\" aria-label=\\"Choose image or cover\\">" +
             "<div style=\\"display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;\\">" +
             "<h3 style=\\"margin:0;\\">Book Covers &amp; Uploaded Media</h3>" +
             "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" data-close-modal=\\"1\\">Close</button></div>" +
@@ -1496,44 +2031,26 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         if (state.modalChannel) {
           var plat = state.modalChannel;
           var meta = PLATFORMS.find(function (p) { return p.id === plat; }) || PLATFORMS[0];
-          var testRes = state.channelTestResults[plat];
-          var fieldsHtml = "";
-          if (plat === "bluesky") {
-            fieldsHtml = "<label style=\\"display:grid;gap:0.25rem;\\">Bluesky Handle<input type=\\"text\\" name=\\"bluesky_handle\\" placeholder=\\"yourname.bsky.social\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">App Password<input type=\\"password\\" name=\\"bluesky_app_password\\" placeholder=\\"xxxx-xxxx-xxxx-xxxx\\"></label>";
-          } else if (plat === "x") {
-            fieldsHtml = "<label style=\\"display:grid;gap:0.25rem;\\">API Key<input type=\\"password\\" name=\\"x_api_key\\" placeholder=\\"Consumer Key\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">API Secret<input type=\\"password\\" name=\\"x_api_secret\\" placeholder=\\"Consumer Secret\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">Access Token<input type=\\"password\\" name=\\"x_access_token\\" placeholder=\\"Access Token\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">Access Secret<input type=\\"password\\" name=\\"x_access_secret\\" placeholder=\\"Access Secret\\"></label>";
-          } else if (plat === "threads") {
-            fieldsHtml = "<label style=\\"display:grid;gap:0.25rem;\\">Threads User ID<input type=\\"text\\" name=\\"threads_user_id\\" placeholder=\\"Threads User ID\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">Threads Access Token<input type=\\"password\\" name=\\"threads_access_token\\" placeholder=\\"Access Token\\"></label>";
-          } else if (plat === "facebook") {
-            fieldsHtml = "<label style=\\"display:grid;gap:0.25rem;\\">Facebook Page ID<input type=\\"text\\" name=\\"meta_page_id\\" placeholder=\\"Page ID\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">Meta Access Token<input type=\\"password\\" name=\\"meta_access_token\\" placeholder=\\"Graph API Token\\"></label>";
-          } else if (plat === "instagram") {
-            fieldsHtml = "<label style=\\"display:grid;gap:0.25rem;\\">Instagram Business Account ID<input type=\\"text\\" name=\\"ig_user_id\\" placeholder=\\"1784...\\"></label>" +
-              "<label style=\\"display:grid;gap:0.25rem;\\">Meta Access Token<input type=\\"password\\" name=\\"meta_access_token\\" placeholder=\\"Graph API Token\\"></label>";
-          }
-          return "<div class=\\"ss-modal-backdrop\\" role=\\"dialog\\" aria-modal=\\"true\\" aria-label=\\"Connect " + esc(meta.label) + "\\">" +
-            "<div class=\\"ss-modal\\">" +
-            "<div style=\\"display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;\\">" +
+          return "<div class=\\"ss-modal-backdrop\\">" +
+            "<div class=\\"ss-modal\\" role=\\"dialog\\" aria-modal=\\"true\\" aria-label=\\"Connect " + esc(meta.label) + "\\">" +
+            "<div style=\\"display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;\\">" +
             "<h3 style=\\"margin:0;\\">" + esc(meta.label) + " Connection</h3>" +
             "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" data-close-modal=\\"1\\">Close</button></div>" +
-            "<p style=\\"color:var(--ss-muted);font-size:0.88rem;margin-top:0;\\">" + esc(meta.hint) + "</p>" +
-            (testRes ? "<div class=\\"ss-guard-box" + (testRes.ok ? "" : " is-blocked") + "\\">" + (testRes.ok ? "Connected as " + esc(testRes.account) : esc(testRes.error || "Connection failed")) + "</div>" : "") +
-            "<form id=\\"ss-chan-form\\" style=\\"display:grid;gap:0.7rem;\\">" + fieldsHtml +
-            "<div style=\\"display:flex;flex-wrap:wrap;gap:0.5rem;margin-top:0.25rem;\\">" +
-            "<button type=\\"submit\\" class=\\"ss-btn\\">Save Credentials</button>" +
-            "<button type=\\"button\\" id=\\"ss-test-chan-btn\\" class=\\"ss-btn ss-btn-sage\\">Test Connection</button>" +
-            "</div></form></div></div>";
+            renderChannelCardHtml(plat, {
+              keys: state.settingsKeys,
+              testResult: state.channelTestResults[plat],
+              isDemo: isDemo,
+              showHeader: false,
+              disconnectConfirmOpen: state.modalDisconnectConfirm === plat,
+              prefix: "ss-modal-chan-" + plat
+            }) +
+            "</div></div>";
         }
         if (state.modalPostId) {
           var post = state.posts.find(function (p) { return p.id === state.modalPostId; });
           if (!post) return "";
-          return "<div class=\\"ss-modal-backdrop\\" role=\\"dialog\\" aria-modal=\\"true\\" aria-label=\\"Edit social post\\">" +
-            "<div class=\\"ss-modal\\">" +
+          return "<div class=\\"ss-modal-backdrop\\">" +
+            "<div class=\\"ss-modal\\" role=\\"dialog\\" aria-modal=\\"true\\" aria-label=\\"Edit social post\\">" +
             "<div style=\\"display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;\\">" +
             "<h3 style=\\"margin:0;\\">Edit Social Post</h3>" +
             "<button type=\\"button\\" class=\\"ss-btn ss-btn-outline\\" data-close-modal=\\"1\\">Close</button></div>" +
@@ -1558,6 +2075,19 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         return "";
       }
 
+      var lastFocusedBeforeModal = null;
+      function closeActiveModal() {
+        state.modalPostId = null;
+        state.modalMediaOpen = false;
+        state.modalChannel = null;
+        state.modalDisconnectConfirm = null;
+        render();
+        if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function" && lastFocusedBeforeModal.isConnected) {
+          lastFocusedBeforeModal.focus();
+        }
+        lastFocusedBeforeModal = null;
+      }
+
       function render() {
         var chanStatus = computeChannelStatus(state.settingsKeys, state.channelTestResults);
         var openRepliesCount = state.replies.filter(function (r) { return r.status === "new" || r.status === "held"; }).length;
@@ -1569,7 +2099,7 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         else if (state.view === "cards") viewHtml = renderCardsView();
 
         container.innerHTML = "<div class=\\"ss-root\\">" +
-          (isDemo ? "<div class=\\"ss-sandbox-bar\\"><span><strong>Interactive Demo Sandbox:</strong> Compose, drag-reschedule on the calendar, create Promo Cards, and reply to readers right in your browser while live D1 stays protected.</span><button type=\\"button\\" id=\\"ss-reset-sandbox-btn\\" class=\\"ss-btn ss-btn-outline\\" style=\\"min-height:38px;padding:0.25rem 0.65rem;\\">Reset Sandbox</button></div>" : "") +
+          (isDemo ? "<div class=\\"ss-sandbox-bar\\"><span><strong>Interactive Demo Sandbox:</strong> Compose, drag-reschedule on the calendar, create Promo Cards, and reply to readers right in your browser while live D1 stays protected.</span><button type=\\"button\\" id=\\"ss-reset-sandbox-btn\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\">Reset Sandbox</button></div>" : "") +
           (state.toastMsg ? "<div class=\\"ss-toast-bar" + (state.toastErr ? " is-err" : "") + "\\" role=\\"status\\">" + esc(state.toastMsg) + "</div>" : "") +
           "<div class=\\"ss-topbar\\">" +
           "<div class=\\"ss-subnav\\" role=\\"tablist\\" aria-label=\\"Social Studio Views\\">" +
@@ -1587,7 +2117,8 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
           "</div>" +
           "<div class=\\"ss-channel-bar\\" aria-label=\\"Connected channels\\">" +
           PLATFORMS.map(function (p) {
-            return "<button type=\\"button\\" class=\\"ss-chan-pill\\" data-open-chan=\\"" + p.id + "\\"><span class=\\"ss-dot" + (chanStatus[p.id] ? " is-on" : "") + "\\"></span>" + esc(p.label) + "</button>";
+            var on = Boolean(chanStatus[p.id]);
+            return "<button type=\\"button\\" class=\\"ss-chan-pill\\" data-open-chan=\\"" + p.id + "\\"><span class=\\"ss-dot" + (on ? " is-on" : "") + "\\" aria-hidden=\\"true\\"></span>" + esc(p.label) + "<span class=\\"sr-only\\"> (" + (on ? "Connected" : "Not connected") + ")</span></button>";
           }).join("") +
           "</div></div>" +
           viewHtml +
@@ -1597,6 +2128,15 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         if (state.view === "compose") updateComposeDynamicRegions();
         if (state.view === "inbox") updateComposeDynamicRegions();
         if (state.view === "cards") drawCardStudioCanvas();
+        if (state.modalMediaOpen || state.modalChannel || state.modalPostId) {
+          var dlg = container.querySelector(".ss-modal");
+          if (dlg) {
+            var focusTarget = dlg.querySelector("input, textarea, select, button[data-close-modal]") || dlg;
+            if (document.activeElement && !dlg.contains(document.activeElement) && typeof focusTarget.focus === "function") {
+              focusTarget.focus();
+            }
+          }
+        }
       }
 
       async function handleAction(fn) {
@@ -1621,6 +2161,8 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
           if (!state.overrides[overPlat]) state.overrides[overPlat] = {};
           state.overrides[overPlat].body = t.value;
           updateComposeDynamicRegions();
+          var combinedTxt = [state.body].concat(Object.keys(state.overrides).map(function (k) { return (state.overrides[k] && state.overrides[k].body) || ""; })).filter(Boolean).join("\\n");
+          scheduleSpoilerCheck(combinedTxt, "compose");
           return;
         }
         if (t.id === "ss-link-url") {
@@ -1759,7 +2301,7 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
               notify("Post updated.");
             }
           });
-        } else if (form.id === "ss-chan-form" && state.modalChannel) {
+        } else if (form.matches("[data-channel-form]") && state.modalChannel) {
           handleAction(async function () {
             var fd = new FormData(form);
             var vals = {};
@@ -1832,8 +2374,13 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         }
 
         if (t.id === "ss-clear-media-btn") { state.mediaUrl = ""; render(); return; }
-        if (t.id === "ss-open-media-btn") { state.modalMediaOpen = true; render(); return; }
+        if (t.id === "ss-open-media-btn") { lastFocusedBeforeModal = t; state.modalMediaOpen = true; render(); return; }
         if (t.id === "ss-goto-cards-btn") { state.view = "cards"; render(); return; }
+        if (t.closest && t.closest("#ss-upload-trigger-btn")) {
+          var fi = container.querySelector("#ss-file-upload");
+          if (fi) fi.click();
+          return;
+        }
 
         var pickMedia = t.closest("[data-pick-media]");
         if (pickMedia) {
@@ -1851,7 +2398,10 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
           var isNowClick = (t.id === "ss-submit-compose-btn" && state.scheduleMode === "now");
           handleAction(async function () {
             if (!state.body.trim()) throw new Error("Write some post copy before saving or scheduling.");
-            var sp = await adapter.checkSpoilers(state.body);
+            var spText = state.overridePerChannel
+              ? state.selectedPlatforms.map(function (pl) { return getEffectivePostText(pl); }).join("\\n")
+              : state.body;
+            var sp = await adapter.checkSpoilers(spText);
             if (sp.blocked && !isDraftClick) {
               state.spoilerResult = { checked: true, blocked: true, hits: sp.hits || [] };
               updateComposeDynamicRegions();
@@ -1936,7 +2486,7 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         }
 
         var openPostBtn = t.closest("[data-open-post]");
-        if (openPostBtn) { state.modalPostId = openPostBtn.getAttribute("data-open-post"); render(); return; }
+        if (openPostBtn) { lastFocusedBeforeModal = openPostBtn; state.modalPostId = openPostBtn.getAttribute("data-open-post"); render(); return; }
 
         var pubNowBtn = t.closest("[data-publish-now]");
         if (pubNowBtn) {
@@ -2078,18 +2628,66 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
         }
 
         var openChan = t.closest("[data-open-chan]");
-        if (openChan) { state.modalChannel = openChan.getAttribute("data-open-chan"); render(); return; }
+        if (openChan) {
+          lastFocusedBeforeModal = openChan;
+          state.modalDisconnectConfirm = null;
+          state.modalChannel = openChan.getAttribute("data-open-chan");
+          render();
+          return;
+        }
 
-        if (t.id === "ss-test-chan-btn" && state.modalChannel) {
+        var testChanBtn = t.closest("[data-chan-test]");
+        if (testChanBtn && state.modalChannel) {
+          var testPlat = testChanBtn.getAttribute("data-chan-test");
           handleAction(async function () {
             if (isDemo) {
-              state.channelTestResults[state.modalChannel] = { ok: true, platform: state.modalChannel, account: "Demo Sandbox Connected" };
+              state.channelTestResults[testPlat] = { ok: true, platform: testPlat, account: "Demo Sandbox Connected" };
               saveSandbox();
               render();
             } else {
-              var res = await adapter.testConnection(state.modalChannel);
-              state.channelTestResults[state.modalChannel] = res;
+              var res = await adapter.testConnection(testPlat);
+              state.channelTestResults[testPlat] = res;
               render();
+            }
+          });
+          return;
+        }
+
+        var discOpen = t.closest("[data-chan-disconnect-open]");
+        if (discOpen && state.modalChannel) {
+          state.modalDisconnectConfirm = discOpen.getAttribute("data-chan-disconnect-open");
+          render();
+          return;
+        }
+        var discCancel = t.closest("[data-chan-disconnect-cancel]");
+        if (discCancel && state.modalChannel) {
+          state.modalDisconnectConfirm = null;
+          render();
+          return;
+        }
+        var discConfirm = t.closest("[data-chan-disconnect-confirm]");
+        if (discConfirm && state.modalChannel) {
+          var clearPlat = discConfirm.getAttribute("data-chan-disconnect-confirm");
+          handleAction(async function () {
+            var clearKeys = getChannelClearKeys(clearPlat);
+            if (isDemo) {
+              delete state.channelTestResults[clearPlat];
+              state.settingsKeys = (state.settingsKeys || []).filter(function (k) { return clearKeys.indexOf(k.key) === -1 && k.key !== ("social_" + clearPlat); });
+              state.modalDisconnectConfirm = null;
+              saveSandbox();
+              notify("Channel disconnected in Demo Sandbox.");
+            } else if (typeof adapter.clearChannels === "function") {
+              await adapter.clearChannels(clearKeys);
+              delete state.channelTestResults[clearPlat];
+              state.modalDisconnectConfirm = null;
+              await hydrate(false);
+              notify("Channel credentials cleared.");
+            } else {
+              await adapter.saveChannels({ values: {}, clear: clearKeys });
+              delete state.channelTestResults[clearPlat];
+              state.modalDisconnectConfirm = null;
+              await hydrate(false);
+              notify("Channel credentials cleared.");
             }
           });
           return;
@@ -2097,10 +2695,7 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
 
         var closeModal = t.closest("[data-close-modal]");
         if (closeModal || (t.classList && t.classList.contains("ss-modal-backdrop"))) {
-          state.modalPostId = null;
-          state.modalMediaOpen = false;
-          state.modalChannel = null;
-          render();
+          closeActiveModal();
           return;
         }
 
@@ -2111,6 +2706,18 @@ export const SOCIAL_STUDIO_JS = `(function (global) {
           });
         }
       });
+
+      function onDocKeyDown(e) {
+        if (!container.isConnected) {
+          document.removeEventListener("keydown", onDocKeyDown);
+          return;
+        }
+        if (e.key === "Escape" && (state.modalMediaOpen || state.modalChannel || state.modalPostId)) {
+          e.preventDefault();
+          closeActiveModal();
+        }
+      }
+      document.addEventListener("keydown", onDocKeyDown);
 
       await hydrate(false);
       render();

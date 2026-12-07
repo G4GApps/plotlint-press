@@ -145,6 +145,7 @@ export function renderLayout({
   ogImageAlt = "",
   noindex = false,
   jsonLd = null,
+  dashboardShell = false,
 }) {
   const siteTitle = config?.site_title || config?.author?.name || "PlotLint Press";
   const authorName = config?.author?.name || siteTitle;
@@ -154,6 +155,8 @@ export function renderLayout({
     config?.subscribe_blurb || "New release alerts and behind-the-scenes letters — zero spoilers, ever.";
   const theme = resolveTheme(config);
   const accent = resolveAccessibleAccent(config?.accent_color, theme);
+  const themeColor =
+    theme === "midnight-ink" ? "#121519" : theme === "coastal-slate" ? "#f2f6f9" : "#faf7f2";
   const pageTitle =
     !title || title === "Home"
       ? tagline
@@ -242,7 +245,7 @@ export function renderLayout({
   <title>${escapeHtml(pageTitle)}</title>
   ${resolvedDescription ? `<meta name="description" content="${escapeHtml(resolvedDescription)}">` : ""}
   <meta name="robots" content="${noindex ? "noindex, nofollow" : "index, follow"}">
-  <meta name="theme-color" content="#faf7f2">
+  <meta name="theme-color" content="${escapeHtml(themeColor)}">
   ${resolvedCanonical ? `<link rel="canonical" href="${escapeHtml(resolvedCanonical)}">` : ""}
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -834,12 +837,274 @@ ${jsonLdScripts}
       .retailer-actions .btn { width: 100%; }
       .book-detail-grid { grid-template-columns: minmax(0, 1fr); }
     }
+    /* Press Dashboard App Shell + Settings */
+    body.is-dashboard-shell main.press-shell-main-root {
+      padding: 0;
+      width: 100%;
+      max-width: none;
+      margin: 0;
+    }
+    .press-shell {
+      display: grid;
+      grid-template-columns: 244px minmax(0, 1fr);
+      min-height: 100vh;
+      align-items: start;
+    }
+    .press-sidebar {
+      position: sticky;
+      top: 0;
+      align-self: start;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--paper-alt);
+      border-right: 1px solid var(--rule);
+      padding: 1.1rem 0.75rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+      z-index: 60;
+    }
+    .press-sidebar-brand {
+      padding: 0.2rem 0.5rem 0.7rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .press-sidebar-name {
+      font-family: var(--serif);
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.2;
+      display: block;
+    }
+    .press-sidebar-role {
+      font-family: var(--sans);
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-top: 0.15rem;
+      display: block;
+    }
+    .press-nav-group {
+      display: grid;
+      gap: 0.2rem;
+    }
+    .press-nav-label {
+      font-family: var(--sans);
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 0.35rem 0.55rem 0.15rem;
+    }
+    .press-nav-btn,
+    .press-nav-link {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-left: 3px solid transparent;
+      border-radius: 8px;
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 0.89rem;
+      font-weight: 500;
+      padding: 0.45rem 0.65rem;
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .press-nav-btn:hover,
+    .press-nav-link:hover {
+      background: var(--card);
+    }
+    .press-nav-btn.is-active,
+    .press-nav-btn[aria-current="page"] {
+      background: var(--card);
+      border-color: var(--rule);
+      border-left-color: var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .press-nav-badge {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      color: var(--muted);
+    }
+    .press-nav-badge.is-alert {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+    .press-sidebar-foot {
+      margin-top: auto;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--rule);
+      display: grid;
+      gap: 0.25rem;
+    }
+    .press-main-col { min-width: 0; }
+    .press-main {
+      min-width: 0;
+      width: 100%;
+      max-width: 1360px;
+      padding: 1.35rem clamp(1rem, 2.5vw, 2.25rem) 3rem;
+    }
+    .press-mobile-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      padding: 0.5rem 1rem;
+      min-height: 56px;
+      background: var(--paper-alt);
+      border-bottom: 1px solid var(--rule);
+      position: sticky;
+      top: 0;
+      z-index: 45;
+    }
+    .press-main-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-bottom: 0.85rem;
+      margin-bottom: 1rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    .press-page-title {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(1.5rem, 2.2vw, 2rem);
+      line-height: 1.15;
+    }
+    .press-view { min-width: 0; }
+    .press-drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(18, 21, 25, 0.56);
+      z-index: 55;
+    }
+    .press-drawer-backdrop.is-open { display: block; }
+    .press-drawer-close {
+      display: none;
+      margin-left: auto;
+      min-height: 36px;
+      padding: 0 0.65rem;
+    }
+    /* Two-column Settings shell */
+    .settings-shell {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 1.5rem;
+      align-items: start;
+    }
+    .settings-nav {
+      position: sticky;
+      top: 1.25rem;
+      display: grid;
+      gap: 0.3rem;
+    }
+    .settings-nav-btn {
+      appearance: none;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-left: 3px solid transparent;
+      border-radius: 9px;
+      padding: 0.55rem 0.8rem;
+      min-height: 44px;
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .settings-nav-btn:hover { background: var(--paper-alt); }
+    .settings-nav-btn.is-active,
+    .settings-nav-btn[aria-current="page"] {
+      background: var(--card);
+      border-color: var(--rule);
+      border-left-color: var(--accent);
+      color: var(--accent);
+    }
+    .settings-stack {
+      display: grid;
+      gap: 1.1rem;
+    }
+    .settings-sec-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 1.35rem;
+    }
+    .settings-sec-head p {
+      margin: 0.3rem 0 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    @media (max-width: 959px) {
+      .press-shell { grid-template-columns: 1fr; }
+      .press-mobile-bar { display: flex; }
+      .press-sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(288px, 86vw);
+        height: 100vh;
+        transform: translateX(-105%);
+        transition: transform 0.18s ease;
+        box-shadow: 0 24px 48px rgba(0, 0, 0, 0.28);
+      }
+      .press-sidebar.is-open { transform: translateX(0); }
+      .press-drawer-close { display: inline-flex; }
+      .press-nav-btn, .press-nav-link { min-height: 44px; }
+    }
+    @media (max-width: 899px) {
+      .settings-shell { grid-template-columns: 1fr; gap: 1rem; }
+      .settings-nav {
+        position: static;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
+      .settings-nav-btn {
+        width: auto;
+        border: 1px solid var(--field-border);
+        border-left-width: 1px;
+        border-radius: 999px;
+        padding: 0.45rem 0.9rem;
+      }
+      .settings-nav-btn.is-active,
+      .settings-nav-btn[aria-current="page"] {
+        border-color: var(--accent);
+        background: var(--card);
+      }
+    }
   </style>
 </head>
-<body class="theme-${escapeHtml(theme)}">
+<body class="theme-${escapeHtml(theme)}${dashboardShell ? " is-dashboard-shell" : ""}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   ${demoBarHtml}
-  ${bannerHtml}
+  ${
+    dashboardShell
+      ? ""
+      : `${bannerHtml}
   <header class="site-header">
     <div class="container">
       <div class="nav-bar">
@@ -865,11 +1130,15 @@ ${jsonLdScripts}
         <a href="/newsletter"${canonicalPath === "/newsletter" ? ' aria-current="page"' : ""}>Newsletter</a>
       </nav>
     </div>
-  </header>
-  <main id="main-content" tabindex="-1" class="container">
+  </header>`
+  }
+  <main id="main-content" tabindex="-1" class="${dashboardShell ? "press-shell-main-root" : "container"}">
     ${content}
   </main>
-  <footer class="site-footer">
+  ${
+    dashboardShell
+      ? ""
+      : `<footer class="site-footer">
     <div class="container footer-grid">
       <div>
         <strong>${escapeHtml(newsletterName)}</strong>
@@ -890,7 +1159,8 @@ ${jsonLdScripts}
         <p id="footer-subscribe-msg" class="muted" role="status" aria-live="polite"></p>
       </div>
     </div>
-  </footer>
+  </footer>`
+  }
   <script>
     (function () {
       var mBtn = document.getElementById("press-menu-btn");
@@ -1693,54 +1963,98 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
 
   const content = `<style>${SOCIAL_STUDIO_CSS}</style>
 <div id="dashboard-root" data-authenticated="${authenticated ? "true" : "false"}" data-demo="${isDemo ? "true" : "false"}" data-site-url="${escapeHtml(base)}">
-  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
-    <div>
-      <h1>Admin Dashboard</h1>
-      <p class="muted">${escapeHtml(siteTitle)} operations console${isDemo ? " (read-only demo)" : ""}</p>
-    </div>
-    <button id="logout-btn" class="btn btn-outline" type="button" style="${authenticated && !isDemo ? "" : "display:none;"}">Log out</button>
-  </div>
-
-  ${
-    isDemo
-      ? `<div class="card" style="margin:1rem 0 0;border-left:4px solid var(--accent);">
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
-      <div>
-        <strong>Interactive Read-Only Admin Tour</strong>
-        <p class="muted" style="margin:0.25rem 0 0;">All 11 tabs below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Run Scheduler Dry-Run</strong> or test the <strong>Spoiler Guard Sandbox</strong> against active embargoed book rules. Database writes and real sends remain disabled.</p>
-      </div>
-      <a class="btn btn-sm" href="https://plotlint.com/pricing">Launch Your Author Site &rarr;</a>
-    </div>
-  </div>`
-      : ""
-  }
-
-  <section id="login-panel" class="card" style="max-width:440px;margin:1.5rem 0;${authenticated ? "display:none;" : ""}">
-    <h2>Sign in</h2>
+  <section id="login-panel" class="card" style="max-width:440px;margin:3rem auto;${authenticated ? "display:none;" : ""}">
+    <h1 style="margin:0 0 0.35rem;font-size:1.65rem;">Sign in to ${escapeHtml(siteTitle)}</h1>
+    <p class="muted" style="margin:0 0 1rem;">Operations console for your books, newsletter, and social studio.</p>
     <form id="login-form">
       <label for="admin-password" class="muted">Admin Password</label>
       <input id="admin-password" type="password" name="password" autocomplete="current-password" required style="width:100%;padding:0.55rem;margin:0.4rem 0 0.85rem;">
-      <button class="btn" type="submit">Sign in</button>
+      <div style="display:flex;gap:0.6rem;align-items:center;">
+        <button class="btn" type="submit">Sign in</button>
+        <a class="btn btn-outline" href="/">Back to Site</a>
+      </div>
       <p id="login-error" class="muted" role="alert" style="color:var(--danger);"></p>
     </form>
   </section>
 
   <section id="app-panel" style="${authenticated ? "" : "display:none;"}">
-    <div id="dash-tabs" role="tablist" aria-label="Dashboard sections" style="display:flex;flex-wrap:wrap;gap:0.5rem;margin:1.25rem 0;">
-      <button id="dash-tab-overview" class="btn btn-sm" data-tab="overview" role="tab" aria-selected="true" aria-controls="dash-view" type="button">Overview</button>
-      <button id="dash-tab-books" class="btn btn-sm btn-outline" data-tab="books" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Books</button>
-      <button id="dash-tab-posts" class="btn btn-sm btn-outline" data-tab="posts" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Posts</button>
-      <button id="dash-tab-newsletters" class="btn btn-sm btn-outline" data-tab="newsletters" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Newsletters</button>
-      <button id="dash-tab-automations" class="btn btn-sm btn-outline" data-tab="automations" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Automations</button>
-      <button id="dash-tab-social" class="btn btn-sm btn-outline" data-tab="social" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Social Studio</button>
-      <button id="dash-tab-replies" class="btn btn-sm btn-outline" data-tab="replies" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Replies</button>
-      <button id="dash-tab-subscribers" class="btn btn-sm btn-outline" data-tab="subscribers" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Subscribers</button>
-      <button id="dash-tab-announcements" class="btn btn-sm btn-outline" data-tab="announcements" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Announcements</button>
-      <button id="dash-tab-media" class="btn btn-sm btn-outline" data-tab="media" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Media</button>
-      <button id="dash-tab-settings" class="btn btn-sm btn-outline" data-tab="settings" role="tab" aria-selected="false" aria-controls="dash-view" type="button">Settings</button>
+    <div id="press-drawer-backdrop" class="press-drawer-backdrop"></div>
+    <div class="press-shell">
+      <aside id="press-sidebar" class="press-sidebar" aria-label="Dashboard sidebar">
+        <div class="press-sidebar-brand">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+            <span class="press-sidebar-name">${escapeHtml(siteTitle)}</span>
+            <button type="button" id="press-drawer-close" class="btn btn-sm btn-outline press-drawer-close" aria-label="Close sidebar">Close</button>
+          </div>
+          <span class="press-sidebar-role">PlotLint Press${isDemo ? " &middot; Interactive Tour" : ""}</span>
+        </div>
+
+        <nav id="dash-tabs" aria-label="Dashboard sections" style="display:grid;gap:0.75rem;">
+          <div class="press-nav-group">
+            <button id="dash-tab-overview" class="press-nav-btn is-active" data-tab="overview" aria-current="page" type="button"><span>Overview</span></button>
+          </div>
+
+          <div class="press-nav-group">
+            <span class="press-nav-label">Publishing</span>
+            <button id="dash-tab-books" class="press-nav-btn" data-tab="books" type="button"><span>Books</span><span id="nav-badge-books" class="press-nav-badge" hidden></span></button>
+            <button id="dash-tab-posts" class="press-nav-btn" data-tab="posts" type="button"><span>Posts</span></button>
+            <button id="dash-tab-announcements" class="press-nav-btn" data-tab="announcements" type="button"><span>Announcements</span></button>
+            <button id="dash-tab-media" class="press-nav-btn" data-tab="media" type="button"><span>Media</span></button>
+          </div>
+
+          <div class="press-nav-group">
+            <span class="press-nav-label">Audience</span>
+            <button id="dash-tab-newsletters" class="press-nav-btn" data-tab="newsletters" type="button"><span>Newsletters</span></button>
+            <button id="dash-tab-automations" class="press-nav-btn" data-tab="automations" type="button"><span>Automations</span></button>
+            <button id="dash-tab-subscribers" class="press-nav-btn" data-tab="subscribers" type="button"><span>Subscribers</span><span id="nav-badge-subscribers" class="press-nav-badge" hidden></span></button>
+          </div>
+
+          <div class="press-nav-group">
+            <span class="press-nav-label">Channels</span>
+            <button id="dash-tab-social" class="press-nav-btn" data-tab="social" type="button"><span>Social Studio</span></button>
+            <button id="dash-tab-replies" class="press-nav-btn" data-tab="replies" type="button"><span>Replies</span><span id="nav-badge-replies" class="press-nav-badge is-alert" hidden></span></button>
+          </div>
+        </nav>
+
+        <div class="press-sidebar-foot">
+          <button id="dash-tab-settings" class="press-nav-btn" data-tab="settings" type="button"><span>Settings</span></button>
+          <a class="press-nav-link" href="/"><span>View Site</span><span aria-hidden="true">&#8599;</span></a>
+          <button id="logout-btn" class="press-nav-link" type="button" style="${authenticated && !isDemo ? "" : "display:none;"}">Log out</button>
+        </div>
+      </aside>
+
+      <div class="press-main-col">
+        <div class="press-mobile-bar">
+          <button type="button" id="press-drawer-open" class="btn btn-sm btn-outline" aria-label="Open dashboard menu" aria-expanded="false" aria-controls="press-sidebar">&#9776; Menu</button>
+          <strong id="press-mobile-section-label">Overview</strong>
+          <a class="btn btn-sm btn-outline" href="/">Site &#8599;</a>
+        </div>
+
+        <div class="press-main">
+          ${
+            isDemo
+              ? `<div class="card" style="margin:0 0 1rem;border-left:4px solid var(--accent);">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
+              <div>
+                <strong>Interactive Read-Only Admin Tour</strong>
+                <p class="muted" style="margin:0.2rem 0 0;">All workflows below are unlocked with live data from ${escapeHtml(siteTitle)}. Try <strong>Social Studio</strong>, <strong>Spoiler Guard</strong>, or configure channels in <strong>Settings</strong>. Server writes remain safely sandboxed.</p>
+              </div>
+              <a class="btn btn-sm" href="https://plotlint.com/pricing">Launch Your Author Site &rarr;</a>
+            </div>
+          </div>`
+              : ""
+          }
+          <div class="press-main-header">
+            <div>
+              <h1 id="dash-page-title" class="press-page-title">Overview</h1>
+              <p id="dash-page-subtitle" class="muted" style="margin:0.2rem 0 0;">${escapeHtml(siteTitle)} operations console${isDemo ? " (interactive demo)" : ""}</p>
+            </div>
+          </div>
+          <div id="dash-status" class="muted" role="status" aria-live="polite" style="margin-bottom:0.75rem;"></div>
+          <div id="dash-view" class="press-view">Loading...</div>
+        </div>
+      </div>
     </div>
-    <div id="dash-status" class="muted" role="status" aria-live="polite" style="margin-bottom:0.75rem;"></div>
-    <div id="dash-view" class="card" role="tabpanel" aria-labelledby="dash-tab-overview">Loading...</div>
   </section>
 </div>
 <script src="/api/dashboard/social-studio.js"></script>
@@ -1759,11 +2073,125 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
   var logoutBtn = document.getElementById("logout-btn");
   var dashStatus = document.getElementById("dash-status");
   var dashView = document.getElementById("dash-view");
+  var pageTitleEl = document.getElementById("dash-page-title");
+  var pageSubEl = document.getElementById("dash-page-subtitle");
+  var mobileLabelEl = document.getElementById("press-mobile-section-label");
+  var sidebarEl = document.getElementById("press-sidebar");
+  var drawerBackdropEl = document.getElementById("press-drawer-backdrop");
+  var drawerOpenBtn = document.getElementById("press-drawer-open");
+  var drawerCloseBtn = document.getElementById("press-drawer-close");
   var activeTab = "overview";
+  var activeSettingsSub = "email";
   var cachedPosts = [];
   var cachedSpoilerRules = [];
   var cachedAutomations = [];
+  var cachedSettings = null;
+  var settingsChannelTests = {};
+  var settingsEmailTestOut = null;
+  var demoSettingsOverlay = { values: {}, cleared: {} };
   var subscriberTagFilter = "";
+
+  var TAB_META = {
+    overview: { title: "Overview", subtitle: "Publishing health, scheduled dispatches, and Spoiler Guard readiness." },
+    books: { title: "Books Catalog", subtitle: "Manage book blurbs, status, formats, and retailer purchase links." },
+    posts: { title: "Blog Posts", subtitle: "Write and publish author dispatches, essays, and updates." },
+    announcements: { title: "Announcements", subtitle: "Control the site-wide announcement banner shown to readers." },
+    media: { title: "Media Library", subtitle: "Upload covers and graphics stored on Cloudflare R2." },
+    newsletters: { title: "Newsletters", subtitle: "Draft issues, target reader tags, and run email test sends." },
+    automations: { title: "Automations & Drip Sequences", subtitle: "Welcome sequences and spoiler-checked reader follow-ups." },
+    subscribers: { title: "Subscribers", subtitle: "Filter subscribers by tag and manage list segmentation." },
+    social: { title: "Social Studio", subtitle: "Compose once across Bluesky, X, Threads, Facebook, and Instagram." },
+    replies: { title: "Reader Replies", subtitle: "Review and respond to reader mentions with Spoiler Guard enabled." },
+    settings: { title: "Settings", subtitle: "Configure email delivery, social channels, and encryption security." }
+  };
+
+  function setDrawerOpen(open, restoreFocus) {
+    if (!sidebarEl || !drawerBackdropEl) return;
+    sidebarEl.classList.toggle("is-open", open);
+    drawerBackdropEl.classList.toggle("is-open", open);
+    if (drawerOpenBtn) drawerOpenBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open && drawerCloseBtn) {
+      drawerCloseBtn.focus();
+    } else if (!open && restoreFocus && drawerOpenBtn) {
+      drawerOpenBtn.focus();
+    }
+  }
+  if (drawerOpenBtn) drawerOpenBtn.addEventListener("click", function () { setDrawerOpen(true, false); });
+  if (drawerCloseBtn) drawerCloseBtn.addEventListener("click", function () { setDrawerOpen(false, true); });
+  if (drawerBackdropEl) drawerBackdropEl.addEventListener("click", function () { setDrawerOpen(false, false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && sidebarEl && sidebarEl.classList.contains("is-open")) {
+      setDrawerOpen(false, true);
+    }
+  });
+
+  function applyDemoOverlay(rawSettings) {
+    if (!IS_DEMO || !rawSettings) return rawSettings;
+    var out = JSON.parse(JSON.stringify(rawSettings));
+    var map = {};
+    (out.keys || []).forEach(function (k) { map[k.key] = k; });
+    Object.keys(demoSettingsOverlay.cleared).forEach(function (k) {
+      if (demoSettingsOverlay.cleared[k] && map[k]) {
+        map[k].configured = false;
+        map[k].hint = "";
+        map[k].updated_at = null;
+      }
+    });
+    Object.keys(demoSettingsOverlay.values).forEach(function (k) {
+      var val = String(demoSettingsOverlay.values[k] || "").trim();
+      if (!val) return;
+      if (!map[k]) {
+        map[k] = { key: k, secret: k.indexOf("key") !== -1 || k.indexOf("secret") !== -1 || k.indexOf("token") !== -1 || k.indexOf("password") !== -1, configured: true, source: "db", hint: "", updated_at: utcNowIso() };
+        out.keys.push(map[k]);
+      }
+      map[k].configured = true;
+      map[k].source = "db";
+      map[k].hint = val.length <= 4 ? "configured" : (val.slice(0, 2) + "..." + val.slice(-3));
+      map[k].updated_at = utcNowIso();
+    });
+    return out;
+  }
+
+  function syncUrlHash(tab, sub) {
+    var h = tab === "settings" ? ("#settings/" + (sub || "email")) : ("#" + tab);
+    try {
+      if (window.location.hash !== h) history.replaceState(null, "", h);
+    } catch (e) {}
+  }
+
+  function parseUrlHash() {
+    var raw = String(window.location.hash || "").replace(/^#/, "");
+    if (!raw) return null;
+    if (raw.indexOf("settings/") === 0) {
+      var sub = raw.slice("settings/".length);
+      if (["email", "social", "security"].indexOf(sub) !== -1) return { tab: "settings", sub: sub };
+      return { tab: "settings", sub: "email" };
+    }
+    if (TAB_META[raw]) return { tab: raw, sub: activeSettingsSub };
+    return null;
+  }
+
+  function refreshSidebarBadges() {
+    api("/api/dashboard/overview").then(function (ov) {
+      var bEl = document.getElementById("nav-badge-books");
+      var sEl = document.getElementById("nav-badge-subscribers");
+      if (bEl) {
+        if (ov.booksCount > 0) { bEl.textContent = String(ov.booksCount); bEl.hidden = false; }
+        else bEl.hidden = true;
+      }
+      if (sEl) {
+        if (ov.activeSubscribers > 0) { sEl.textContent = String(ov.activeSubscribers); sEl.hidden = false; }
+        else sEl.hidden = true;
+      }
+    }).catch(function () {});
+    api("/api/dashboard/replies").then(function (rp) {
+      var rEl = document.getElementById("nav-badge-replies");
+      if (!rEl) return;
+      var openCnt = (rp.items || []).filter(function (r) { return r.status === "new" || r.status === "held"; }).length;
+      if (openCnt > 0) { rEl.textContent = String(openCnt); rEl.hidden = false; }
+      else rEl.hidden = true;
+    }).catch(function () {});
+  }
 
   var STANDARD_RETAILERS = [
     { field: "link_amazon_kindle", key: "Amazon Kindle", label: "Amazon / Kindle", placeholder: "https://www.amazon.com/dp/...", aliases: ["amazon kindle", "amazon / kindle", "kindle", "amazon", "amazon-kindle", "amazon_kindle"] },
@@ -1888,16 +2316,150 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     });
   }
 
-  async function loadTab(tab) {
+  function renderSettingsView(rawSettings) {
+    var st = applyDemoOverlay(rawSettings || { keys: [] });
+    cachedSettings = st;
+    var keyMap = {};
+    (st.keys || []).forEach(function (k) { keyMap[k.key] = k; });
+    var emailDef = st.emailDefaults || {};
+    var subTabs = [
+      { id: "email", label: "Email Delivery" },
+      { id: "social", label: "Social Channels" },
+      { id: "security", label: "Security & Encryption" }
+    ];
+    var navHtml = "<nav class=\\"settings-nav\\" aria-label=\\"Settings sections\\">" +
+      subTabs.map(function (s) {
+        var active = activeSettingsSub === s.id;
+        return "<button type=\\"button\\" class=\\"settings-nav-btn" + (active ? " is-active" : "") + "\\" data-settings-sub=\\"" + s.id + "\\"" + (active ? " aria-current=\\"page\\"" : "") + ">" + esc(s.label) + "</button>";
+      }).join("") +
+      "</nav>";
+
+    var panelHtml = "";
+    if (activeSettingsSub === "email") {
+      var defaultTestTo = emailDef.reply_to || emailDef.from_email || (IS_DEMO ? "reader@example.com" : "");
+      var testEmailBanner = st.managedEmail
+        ? "<div class=\\"card\\" style=\\"border-left:4px solid var(--sage);\\">" +
+          "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.35rem;\\">" +
+          "<strong>Managed Email Active &mdash; Zero API keys required</strong>" +
+          "<span class=\\"pl-status-pill is-connected\\">Connected</span></div>" +
+          "<p class=\\"muted\\" style=\\"margin:0;\\">Transactional double opt-in emails, reader magnets, and scheduled newsletters are handled automatically on this workspace.</p></div>"
+        : "";
+      var identityHtml = "<section class=\\"card\\">" +
+        "<h3 style=\\"margin:0 0 0.25rem;\\">Sender Identity &amp; Defaults</h3>" +
+        "<p class=\\"muted\\" style=\\"margin:0 0 0.9rem;\\">These appear in subscribers&apos; inboxes as the sender name, From address, and Reply-To address.</p>" +
+        "<form id=\\"settings-email-identity-form\\" style=\\"display:grid;gap:0.65rem;\\">" +
+        "<div class=\\"dash-grid-2\\">" +
+        renderSettingField(keyMap, "email_provider", "Preferred Email Provider", "") +
+        renderSettingField(keyMap, "from_name", "Sender Display Name", "Clara Vance") +
+        "</div><div class=\\"dash-grid-2\\">" +
+        renderSettingField(keyMap, "from_email", "From Email", "dispatches@yourdomain.com") +
+        renderSettingField(keyMap, "reply_to", "Reply-To Email", "hello@yourdomain.com") +
+        "</div><div><button type=\\"submit\\" class=\\"ss-btn\\">Save Sender Defaults</button></div>" +
+        "</form></section>";
+      var testEmailCard = "<section class=\\"card\\">" +
+        "<h3 style=\\"margin:0 0 0.25rem;\\">Send a Test Email</h3>" +
+        "<p class=\\"muted\\" style=\\"margin:0 0 0.85rem;\\">Verify real inbox delivery before scheduling a newsletter broadcast.</p>" +
+        "<div style=\\"display:flex;flex-wrap:wrap;gap:0.65rem;align-items:end;\\">" +
+        "<label style=\\"flex:1 1 240px;display:grid;gap:0.25rem;font-size:0.85rem;font-weight:600;\\">Recipient Email" +
+        "<input type=\\"email\\" id=\\"settings-test-email-to\\" value=\\"" + esc(defaultTestTo) + "\\" placeholder=\\"you@example.com\\" autocomplete=\\"email\\"></label>" +
+        "<label style=\\"flex:0 1 200px;display:grid;gap:0.25rem;font-size:0.85rem;font-weight:600;\\">Provider" +
+        "<select id=\\"settings-test-email-provider\\"><option value=\\"\\">Configured Default</option><option value=\\"resend\\">Resend</option><option value=\\"ses\\">Amazon SES</option></select></label>" +
+        "<button type=\\"button\\" id=\\"settings-send-test-email-btn\\" class=\\"ss-btn ss-btn-sage\\">Send Test Email</button>" +
+        "</div>" +
+        (settingsEmailTestOut
+          ? "<div class=\\"ss-guard-box" + (settingsEmailTestOut.ok ? "" : " is-blocked") + "\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin:0.85rem 0 0;\\">" + esc(settingsEmailTestOut.message) + "</div>"
+          : "") +
+        "</section>";
+      var resendCard = window.PlotLintSocialStudio.renderChannelCardHtml("resend", {
+        keys: st.keys,
+        encryptionActive: st.encryptionActive,
+        testResult: settingsChannelTests.resend,
+        testLabel: "Send Test Email",
+        isDemo: IS_DEMO,
+        headingTag: "h3",
+        prefix: "settings-email-resend"
+      });
+      var sesCard = window.PlotLintSocialStudio.renderChannelCardHtml("ses", {
+        keys: st.keys,
+        encryptionActive: st.encryptionActive,
+        testResult: settingsChannelTests.ses,
+        testLabel: "Send Test Email",
+        isDemo: IS_DEMO,
+        headingTag: "h3",
+        prefix: "settings-email-ses"
+      });
+      panelHtml = "<div class=\\"settings-stack\\">" +
+        "<div class=\\"settings-sec-head\\"><h2>Email Delivery</h2><p>Configure your sending provider, reply address, and verify delivery to your inbox.</p></div>" +
+        testEmailBanner + identityHtml + testEmailCard + resendCard + sesCard +
+        "</div>";
+    } else if (activeSettingsSub === "social") {
+      var socialCards = ["bluesky", "x", "instagram", "facebook", "threads"].map(function (pid) {
+        return window.PlotLintSocialStudio.renderChannelCardHtml(pid, {
+          keys: st.keys,
+          encryptionActive: st.encryptionActive,
+          testResult: settingsChannelTests[pid],
+          isDemo: IS_DEMO,
+          headingTag: "h3",
+          prefix: "settings-social-" + pid
+        });
+      }).join("");
+      panelHtml = "<div class=\\"settings-stack\\">" +
+        "<div class=\\"settings-sec-head\\"><h2>Social Channels</h2><p>Connect your author social accounts once. Every card links directly to official credential setup steps and explains how PlotLint uses your keys.</p></div>" +
+        socialCards +
+        "</div>";
+    } else {
+      var configuredRows = (st.keys || []).filter(function (k) { return k.configured; });
+      panelHtml = "<div class=\\"settings-stack\\">" +
+        "<div class=\\"settings-sec-head\\"><h2>Security &amp; Encryption</h2><p>Transparent status for key encryption at rest, server-managed secrets, and Spoiler Guard protection.</p></div>" +
+        "<section class=\\"card\\" style=\\"border-left:4px solid " + (st.encryptionActive ? "var(--sage)" : "var(--danger)") + ";\\">" +
+        "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.4rem;\\">" +
+        "<h3 style=\\"margin:0;\\">Credential Encryption at Rest</h3>" +
+        "<span class=\\"pl-status-pill " + (st.encryptionActive ? "is-connected" : "is-error") + "\\">" + (st.encryptionActive ? "AES-256-GCM Active" : "Not Configured") + "</span></div>" +
+        "<p class=\\"muted\\" style=\\"margin:0;\\">" + (st.encryptionActive
+          ? "SETTINGS_ENCRYPTION_KEY is bound on this Worker. API keys, OAuth tokens, and App Passwords are encrypted with AES-256-GCM before being stored in D1."
+          : "SETTINGS_ENCRYPTION_KEY is missing in Worker secrets. Set it before storing production API keys.") +
+        "</p></section>" +
+        "<section class=\\"card\\">" +
+        "<h3 style=\\"margin:0 0 0.4rem;\\">Spoiler Guard Coverage</h3>" +
+        "<p class=\\"muted\\" style=\\"margin:0 0 0.75rem;\\">" + esc(st.spoilerRulesCount || 0) + " unpublished book rule set(s) currently guard Social Studio posts, reader replies, newsletters, and automations.</p>" +
+        "<button type=\\"button\\" id=\\"settings-open-overview-guard\\" class=\\"ss-btn ss-btn-outline ss-btn-sm\\">Test Copy in Spoiler Guard Sandbox</button>" +
+        "</section>" +
+        "<section class=\\"card\\">" +
+        "<h3 style=\\"margin:0 0 0.5rem;\\">Configured Credentials Inventory</h3>" +
+        (configuredRows.length
+          ? "<div style=\\"overflow-x:auto;\\"><table style=\\"width:100%;border-collapse:collapse;font-size:0.88rem;\\"><thead><tr style=\\"text-align:left;border-bottom:1px solid var(--rule);\\"><th style=\\"padding:0.45rem 0.5rem;\\">Key</th><th style=\\"padding:0.45rem 0.5rem;\\">Storage</th><th style=\\"padding:0.45rem 0.5rem;\\">Saved Value / Hint</th><th style=\\"padding:0.45rem 0.5rem;\\">Updated</th></tr></thead><tbody>" +
+            configuredRows.map(function (r) {
+              return "<tr style=\\"border-bottom:1px solid var(--rule);\\"><td style=\\"padding:0.45rem 0.5rem;font-family:var(--mono,monospace);font-size:0.82rem;\\">" + esc(r.key) + "</td>" +
+                "<td style=\\"padding:0.45rem 0.5rem;\\">" + (r.source === "env" ? "Server Env Secret" : "Encrypted DB") + "</td>" +
+                "<td style=\\"padding:0.45rem 0.5rem;color:var(--muted);\\">" + esc(r.hint || "configured") + "</td>" +
+                "<td style=\\"padding:0.45rem 0.5rem;color:var(--muted);\\">" + esc(r.updated_at || "Env") + "</td></tr>";
+            }).join("") +
+            "</tbody></table></div>"
+          : "<p class=\\"muted\\" style=\\"margin:0;\\">No provider credentials configured yet.</p>") +
+        "</section></div>";
+    }
+
+    dashView.innerHTML = "<div class=\\"settings-shell\\">" + navHtml + "<div id=\\"settings-panel\\" class=\\"ss-root\\">" + panelHtml + "</div></div>";
+  }
+
+  async function loadTab(tab, opts) {
     activeTab = tab;
+    if (tab === "settings" && opts && opts.sub && ["email", "social", "security"].indexOf(opts.sub) !== -1) {
+      activeSettingsSub = opts.sub;
+    }
+    syncUrlHash(tab, activeSettingsSub);
     setStatus("");
-    document.querySelectorAll("#dash-tabs button").forEach(function (b) {
+    var meta = TAB_META[tab] || { title: tab, subtitle: "" };
+    if (pageTitleEl) pageTitleEl.textContent = meta.title;
+    if (pageSubEl) pageSubEl.textContent = meta.subtitle + (IS_DEMO ? " (interactive demo)" : "");
+    if (mobileLabelEl) mobileLabelEl.textContent = meta.title;
+    document.querySelectorAll("#press-sidebar button[data-tab]").forEach(function (b) {
       var active = b.getAttribute("data-tab") === tab;
-      b.classList.toggle("btn-outline", !active);
-      b.setAttribute("aria-selected", active ? "true" : "false");
+      b.classList.toggle("is-active", active);
+      if (active) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
     });
-    dashView.setAttribute("aria-labelledby", "dash-tab-" + tab);
-    dashView.innerHTML = "<p class=\\"muted\\">Loading " + esc(tab) + "...</p>";
+    dashView.innerHTML = "<p class=\\"muted\\">Loading " + esc(meta.title) + "...</p>";
     try {
       if (tab === "overview") {
         var o = await api("/api/dashboard/overview");
@@ -1906,7 +2468,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ? "Active embargoed rule sets: " + cachedSpoilerRules.map(function (r) { return esc(r.title) + " (" + esc(r.terms_count) + " terms)"; }).join(", ")
           : "No unpublished embargo rules currently active in D1 books_catalog.";
         var leakDisabled = cachedSpoilerRules.length === 0 ? " disabled" : "";
-        dashView.innerHTML = "<h2>Overview</h2><div class=\\"grid\\">" +
+        dashView.innerHTML = "<h2 class=\\"sr-only\\">Publishing Overview</h2><div class=\\"grid\\">" +
           "<div class=\\"card\\"><strong>Catalog</strong><p>" + esc(o.booksCount || 0) + " book(s) synced</p></div>" +
           "<div class=\\"card\\"><strong>Subscribers</strong><p>" + esc(o.subscribers.active) + " active / " + esc(o.subscribers.pending) + " pending</p></div>" +
           "<div class=\\"card\\"><strong>Newsletters</strong><p>" + esc(o.newsletters.queued) + " queued / " + esc(o.newsletters.sent) + " sent</p></div>" +
@@ -2168,6 +2730,13 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               body: JSON.stringify({ values: values })
             });
           },
+          clearChannels: function (clearKeys) {
+            return api("/api/dashboard/settings", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ clear: clearKeys })
+            });
+          },
           testConnection: function (platform) {
             return api("/api/dashboard/social/test-connection", {
               method: "POST",
@@ -2266,98 +2835,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "<p id=\\"media-result\\" class=\\"muted\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin-top:0.75rem;\\"></p>";
       } else if (tab === "settings") {
         var st = await api("/api/dashboard/settings");
-        var keyMap = {};
-        (st.keys || []).forEach(function (k) { keyMap[k.key] = k; });
-        var hasKey = function (name) { return Boolean(keyMap[name] && keyMap[name].configured); };
-        var emailSectionHtml = "";
-        if (st.managedEmail) {
-          emailSectionHtml = "<div class=\\"card\\" style=\\"margin-bottom:0.85rem;border-left:4px solid var(--sage);\\">" +
-            "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.5rem;\\">" +
-            "<strong>Managed Email Active &mdash; Zero API keys required</strong>" +
-            "<span class=\\"safe-pill\\" style=\\"margin-top:0;\\">Connected</span>" +
-            "</div>" +
-            "<p class=\\"muted\\" style=\\"margin:0 0 0.85rem;\\">Transactional confirmations, reader magnet bonuses, and scheduled newsletters are handled automatically.</p>" +
-            "<div class=\\"dash-grid-3\\">" +
-            renderSettingField(keyMap, "from_name", "Sender Display Name", "Author Name") +
-            renderSettingField(keyMap, "from_email", "From Email (optional override)", "newsletter@yourdomain.com") +
-            renderSettingField(keyMap, "reply_to", "Reply-To Email", "hello@yourdomain.com") +
-            "</div>" +
-            renderConnectionAccordion(
-              "Advanced: Custom Email Provider Override (Optional)",
-              hasKey("resend_api_key") || (hasKey("ses_access_key_id") && hasKey("ses_secret_access_key")),
-              renderSettingField(keyMap, "email_provider", "Preferred Email Provider", "") +
-                renderSettingField(keyMap, "resend_api_key", "Resend API Key", "re_...") +
-                "<div class=\\"dash-grid-3\\">" +
-                renderSettingField(keyMap, "ses_access_key_id", "AWS SES Access Key ID", "AKIA...") +
-                renderSettingField(keyMap, "ses_secret_access_key", "AWS SES Secret Access Key", "Leave blank to keep") +
-                renderSettingField(keyMap, "ses_region", "AWS SES Region", "us-east-1") +
-                "</div>",
-              "Optional"
-            ) +
-            "</div>";
-        } else {
-          var resendConnected = hasKey("resend_api_key");
-          var sesConnected = hasKey("ses_access_key_id") && hasKey("ses_secret_access_key");
-          emailSectionHtml = "<div class=\\"card\\" style=\\"margin-bottom:0.85rem;\\">" +
-            "<div style=\\"display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.75rem;\\">" +
-            "<strong>Resend (Recommended &mdash; 1 API Key)</strong>" +
-            "<span class=\\"" + (resendConnected ? "badge badge-connected" : "badge") + "\\">" + (resendConnected ? "Connected" : "Not configured") + "</span>" +
-            "</div>" +
-            "<div class=\\"dash-grid-2\\">" +
-            renderSettingField(keyMap, "resend_api_key", "Resend API Key", "re_... (leave blank to keep)") +
-            renderSettingField(keyMap, "email_provider", "Active Email Provider", "") +
-            "</div>" +
-            "<div class=\\"dash-grid-3\\">" +
-            renderSettingField(keyMap, "from_email", "From Email", "author@yourdomain.com") +
-            renderSettingField(keyMap, "from_name", "From Name", "Author Name") +
-            renderSettingField(keyMap, "reply_to", "Reply-To Email", "hello@yourdomain.com") +
-            "</div>" +
-            renderConnectionAccordion(
-              "Advanced: Amazon SES (High Volume)",
-              sesConnected,
-              "<div class=\\"dash-grid-3\\">" +
-                renderSettingField(keyMap, "ses_access_key_id", "AWS Access Key ID", "AKIA...") +
-                renderSettingField(keyMap, "ses_secret_access_key", "AWS Secret Access Key", "Leave blank to keep") +
-                renderSettingField(keyMap, "ses_region", "AWS Region", "us-east-1") +
-                "</div>"
-            ) +
-            "</div>";
-        }
-
-        var blueskyHtml = "<div class=\\"dash-grid-2\\">" +
-          renderSettingField(keyMap, "bluesky_handle", "Bluesky Handle", "yourname.bsky.social") +
-          renderSettingField(keyMap, "bluesky_app_password", "Bluesky App Password", "xxxx-xxxx-xxxx-xxxx") +
-          "</div>";
-        var xHtml = "<div class=\\"dash-grid-2\\">" +
-          renderSettingField(keyMap, "x_api_key", "API Key (Consumer Key)", "Leave blank to keep") +
-          renderSettingField(keyMap, "x_api_secret", "API Secret (Consumer Secret)", "Leave blank to keep") +
-          renderSettingField(keyMap, "x_access_token", "Access Token", "Leave blank to keep") +
-          renderSettingField(keyMap, "x_access_secret", "Access Token Secret", "Leave blank to keep") +
-          "</div>";
-        var igHtml = renderSettingField(keyMap, "ig_user_id", "Instagram Business Account ID", "1784...") +
-          "<p class=\\"muted\\" style=\\"margin:0;\\">Uses the Meta Graph Access Token configured in the Facebook connection card below.</p>";
-        var fbHtml = "<div class=\\"dash-grid-2\\">" +
-          renderSettingField(keyMap, "meta_page_id", "Facebook Page ID", "Page ID") +
-          renderSettingField(keyMap, "meta_access_token", "Meta Graph Access Token", "Leave blank to keep") +
-          renderSettingField(keyMap, "meta_app_id", "Meta App ID (for token refresh)", "App ID") +
-          renderSettingField(keyMap, "meta_app_secret", "Meta App Secret (for token refresh)", "Leave blank to keep") +
-          "</div>";
-        var threadsHtml = "<div class=\\"dash-grid-2\\">" +
-          renderSettingField(keyMap, "threads_user_id", "Threads User ID", "Threads ID") +
-          renderSettingField(keyMap, "threads_access_token", "Threads Access Token", "Leave blank to keep") +
-          "</div>";
-
-        dashView.innerHTML = "<h2>Connections &amp; Settings</h2>" +
-          "<form id=\\"settings-form\\">" +
-          "<h3>Email Delivery</h3>" +
-          emailSectionHtml +
-          "<h3>Social Channels</h3>" +
-          renderConnectionAccordion("Bluesky", hasKey("bluesky_handle") && hasKey("bluesky_app_password"), blueskyHtml) +
-          renderConnectionAccordion("X (Twitter)", hasKey("x_api_key") && hasKey("x_api_secret") && hasKey("x_access_token") && hasKey("x_access_secret"), xHtml) +
-          renderConnectionAccordion("Instagram", hasKey("ig_user_id") && hasKey("meta_access_token"), igHtml) +
-          renderConnectionAccordion("Facebook", hasKey("meta_page_id") && hasKey("meta_access_token"), fbHtml) +
-          renderConnectionAccordion("Threads", hasKey("threads_user_id") && hasKey("threads_access_token"), threadsHtml) +
-          "<button class=\\"btn\\" type=\\"submit\\">Save Settings</button></form>";
+        renderSettingsView(st);
       }
     } catch (e) {
       if (e.message !== "Unauthorized") dashView.innerHTML = "<p class=\\"muted\\" role=\\"alert\\" style=\\"color:var(--danger);\\">Error: " + esc(e.message) + "</p>";
@@ -2383,6 +2861,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     appPanel.style.display = "";
     logoutBtn.style.display = "";
     loadTab("overview");
+    refreshSidebarBadges();
   });
 
   logoutBtn.addEventListener("click", async function () {
@@ -2392,10 +2871,15 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     logoutBtn.style.display = "none";
   });
 
-  document.getElementById("dash-tabs").addEventListener("click", function (e) {
-    var btn = e.target.closest("button[data-tab]");
-    if (btn) loadTab(btn.getAttribute("data-tab"));
-  });
+  if (sidebarEl) {
+    sidebarEl.addEventListener("click", function (e) {
+      var btn = e.target.closest("button[data-tab]");
+      if (btn) {
+        if (window.innerWidth < 960) setDrawerOpen(false, false);
+        loadTab(btn.getAttribute("data-tab"));
+      }
+    });
+  }
 
   dashView.addEventListener("input", function (e) {
     if (e.target && (e.target.id === "social-body" || e.target.id === "social-platform")) {
@@ -2561,6 +3045,132 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           document.getElementById("auto-delay-days").value = String(steps.length ? lastDelay + 3 : 0);
           var subjEl = document.getElementById("auto-subject");
           if (subjEl) subjEl.focus();
+        }
+        return;
+      }
+      var subSettingsBtn = e.target.closest("button[data-settings-sub]");
+      if (subSettingsBtn) {
+        activeSettingsSub = subSettingsBtn.getAttribute("data-settings-sub") || "email";
+        syncUrlHash("settings", activeSettingsSub);
+        renderSettingsView(cachedSettings);
+        return;
+      }
+      if (e.target && e.target.id === "settings-open-overview-guard") {
+        await loadTab("overview");
+        var spInEl = document.getElementById("spoiler-test-input");
+        if (spInEl) spInEl.focus();
+        return;
+      }
+      if (e.target && e.target.id === "settings-send-test-email-btn") {
+        var toInput = document.getElementById("settings-test-email-to");
+        var provInput = document.getElementById("settings-test-email-provider");
+        var toAddr = toInput ? toInput.value.trim() : "";
+        var provChoice = provInput ? provInput.value.trim() : "";
+        if (!toAddr || toAddr.indexOf("@") === -1) {
+          settingsEmailTestOut = { ok: false, message: "Enter a valid recipient email address first." };
+          renderSettingsView(cachedSettings);
+          return;
+        }
+        if (IS_DEMO) {
+          settingsEmailTestOut = { ok: true, message: "Demo Sandbox: Test email simulated for " + toAddr + (provChoice ? " via " + provChoice.toUpperCase() : "") + ". Real outbound email is disabled in demo mode." };
+          renderSettingsView(cachedSettings);
+          setStatus("Test email simulated in Demo Sandbox.");
+        } else {
+          var er = await api("/api/dashboard/email/test-connection", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ to: toAddr, provider: provChoice || undefined })
+          });
+          settingsEmailTestOut = {
+            ok: Boolean(er.ok),
+            message: er.ok ? ("Test email sent to " + (er.to || toAddr) + " via " + String(er.provider || "default").toUpperCase() + ".") : (er.error || "Email test failed.")
+          };
+          renderSettingsView(cachedSettings);
+          setStatus(settingsEmailTestOut.message, !er.ok);
+        }
+        return;
+      }
+      var chanTestBtn = e.target.closest("[data-chan-test]");
+      if (chanTestBtn && activeTab === "settings") {
+        var testChan = chanTestBtn.getAttribute("data-chan-test");
+        if (testChan === "resend" || testChan === "ses") {
+          var testToEl = document.getElementById("settings-test-email-to");
+          var testAddr = (testToEl && testToEl.value.trim()) || (cachedSettings && cachedSettings.emailDefaults && (cachedSettings.emailDefaults.reply_to || cachedSettings.emailDefaults.from_email)) || (IS_DEMO ? "reader@example.com" : "");
+          if (!testAddr || testAddr.indexOf("@") === -1) {
+            settingsChannelTests[testChan] = { ok: false, error: "Enter a recipient address in Send a Test Email above first." };
+            renderSettingsView(cachedSettings);
+            return;
+          }
+          if (IS_DEMO) {
+            settingsChannelTests[testChan] = { ok: true, message: "Demo Sandbox: Test email simulated to " + testAddr + " via " + testChan.toUpperCase() + "." };
+            renderSettingsView(cachedSettings);
+          } else {
+            var emRes = await api("/api/dashboard/email/test-connection", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ to: testAddr, provider: testChan })
+            });
+            settingsChannelTests[testChan] = {
+              ok: Boolean(emRes.ok),
+              message: emRes.ok ? ("Sent test email to " + emRes.to + " via " + testChan.toUpperCase() + ".") : undefined,
+              error: emRes.error
+            };
+            renderSettingsView(cachedSettings);
+          }
+        } else {
+          if (IS_DEMO) {
+            settingsChannelTests[testChan] = { ok: true, platform: testChan, account: "Demo Sandbox Connected" };
+            renderSettingsView(cachedSettings);
+            setStatus("Verified " + testChan + " in Demo Sandbox.");
+          } else {
+            var chRes = await api("/api/dashboard/social/test-connection", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ platform: testChan })
+            });
+            settingsChannelTests[testChan] = chRes;
+            renderSettingsView(cachedSettings);
+            setStatus(chRes.ok ? ("Connected " + testChan + " as " + chRes.account) : (chRes.error || "Connection test failed"), !chRes.ok);
+          }
+        }
+        return;
+      }
+      var chanDiscOpen = e.target.closest("[data-chan-disconnect-open]");
+      if (chanDiscOpen && activeTab === "settings") {
+        var cardEl = chanDiscOpen.closest("[data-pl-channel-card]");
+        var cBox = cardEl && cardEl.querySelector("[data-chan-confirm]");
+        if (cBox) cBox.hidden = false;
+        return;
+      }
+      var chanDiscCancel = e.target.closest("[data-chan-disconnect-cancel]");
+      if (chanDiscCancel && activeTab === "settings") {
+        var cardCancel = chanDiscCancel.closest("[data-pl-channel-card]");
+        var cBoxCancel = cardCancel && cardCancel.querySelector("[data-chan-confirm]");
+        if (cBoxCancel) cBoxCancel.hidden = true;
+        return;
+      }
+      var chanDiscConfirm = e.target.closest("[data-chan-disconnect-confirm]");
+      if (chanDiscConfirm && activeTab === "settings") {
+        var discChan = chanDiscConfirm.getAttribute("data-chan-disconnect-confirm");
+        var clearKeys = window.PlotLintSocialStudio.getChannelClearKeys(discChan);
+        if (IS_DEMO) {
+          clearKeys.forEach(function (k) {
+            demoSettingsOverlay.cleared[k] = true;
+            delete demoSettingsOverlay.values[k];
+          });
+          delete settingsChannelTests[discChan];
+          renderSettingsView(cachedSettings);
+          setStatus("Disconnected " + discChan + " in Demo Sandbox.");
+        } else {
+          await api("/api/dashboard/settings", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ clear: clearKeys })
+          });
+          delete settingsChannelTests[discChan];
+          var refreshed = await api("/api/dashboard/settings");
+          renderSettingsView(refreshed);
+          setStatus("Cleared saved credentials for " + discChan + ".");
         }
         return;
       }
@@ -2759,6 +3369,51 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
         var mr = document.getElementById("media-result");
         if (mr) mr.textContent = "Uploaded: " + resM.url;
         setStatus("Media uploaded: " + resM.url);
+      } else if (e.target && e.target.id === "settings-email-identity-form") {
+        var fdId = new FormData(e.target);
+        var valsId = {};
+        fdId.forEach(function (v, k) { if (String(v).trim()) valsId[k] = String(v).trim(); });
+        if (IS_DEMO) {
+          Object.assign(demoSettingsOverlay.values, valsId);
+          renderSettingsView(cachedSettings);
+          setStatus("Sender defaults updated in Demo Sandbox.");
+        } else {
+          await api("/api/dashboard/settings", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ values: valsId })
+          });
+          var refreshedId = await api("/api/dashboard/settings");
+          renderSettingsView(refreshedId);
+          setStatus("Sender defaults saved.");
+        }
+      } else if (e.target && e.target.matches && e.target.matches("[data-channel-form]")) {
+        var chIdForm = e.target.getAttribute("data-channel-form");
+        var fdCh = new FormData(e.target);
+        var valsCh = {};
+        fdCh.forEach(function (v, k) { if (String(v).trim()) valsCh[k] = String(v).trim(); });
+        if (!Object.keys(valsCh).length) {
+          setStatus("Enter at least one credential value to save.", true);
+          return;
+        }
+        if (IS_DEMO) {
+          Object.keys(valsCh).forEach(function (k) {
+            delete demoSettingsOverlay.cleared[k];
+            demoSettingsOverlay.values[k] = valsCh[k];
+          });
+          settingsChannelTests[chIdForm] = { ok: true, platform: chIdForm, account: "Demo Sandbox Saved" };
+          renderSettingsView(cachedSettings);
+          setStatus("Credentials saved for " + chIdForm + " in Demo Sandbox.");
+        } else {
+          await api("/api/dashboard/settings", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ values: valsCh })
+          });
+          var refreshedCh = await api("/api/dashboard/settings");
+          renderSettingsView(refreshedCh);
+          setStatus("Encrypted and saved credentials for " + chIdForm + ".");
+        }
       } else if (e.target && e.target.id === "settings-form") {
         var fdSt = new FormData(e.target);
         var values = {};
@@ -2776,11 +3431,22 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     }
   });
 
+  window.addEventListener("hashchange", function () {
+    if (root.getAttribute("data-authenticated") !== "true") return;
+    var parsed = parseUrlHash();
+    if (parsed && (parsed.tab !== activeTab || (parsed.tab === "settings" && parsed.sub !== activeSettingsSub))) {
+      loadTab(parsed.tab, { sub: parsed.sub });
+    }
+  });
+
   if (root.getAttribute("data-authenticated") === "true") {
-    loadTab("overview");
+    var initHash = parseUrlHash();
+    if (initHash) loadTab(initHash.tab, { sub: initHash.sub });
+    else loadTab("overview");
+    refreshSidebarBadges();
   }
 })();
 </script>`;
 
-  return renderLayout({ config, title: "Dashboard", content, canonicalPath: "/dashboard", noindex: true });
+  return renderLayout({ config, title: "Dashboard", content, canonicalPath: "/dashboard", noindex: true, dashboardShell: true });
 }

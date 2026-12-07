@@ -1769,6 +1769,121 @@ test("Social Studio batch create, draft, edit/delete, publish-now, test-connecti
     assert.equal(mediaListRes.status, 200);
     const mediaList = await mediaListRes.json();
     assert.ok(mediaList.items.some((m) => m.url === "/media/covers/clockwork.png"));
+
+    // 8. Dashboard left sidebar + channel onboarding markup
+    const dashHtmlRes = await worker.fetch(
+      new Request("https://claravance.example/dashboard", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(dashHtmlRes.status, 200);
+    const dashHtml = await dashHtmlRes.text();
+    assert.match(dashHtml, /press-sidebar/);
+    assert.match(dashHtml, /settings-shell/);
+    assert.match(dashHtml, /data-settings-sub/);
+    assert.match(jsBody, /https:\/\/bsky\.app\/settings\/app-passwords/);
+    assert.match(jsBody, /https:\/\/resend\.com\/api-keys/);
+    assert.match(jsBody, /renderChannelCardHtml/);
+
+    // 9. Settings GET (source, encryptionActive, spoilerRulesCount, emailDefaults), POST clear[], email test-connection, and non-destructive post edit
+    const stSaveRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          values: {
+            x_api_key: "xk-1",
+            x_api_secret: "xs-1",
+            resend_api_key: "re_test_123",
+            from_email: "clara@claravance.example",
+            from_name: "Clara Vance",
+            reply_to: "reply@claravance.example",
+          },
+        }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(stSaveRes.status, 200);
+
+    const stGetRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(stGetRes.status, 200);
+    const stData = await stGetRes.json();
+    const bskyHandleRow = stData.keys.find((k) => k.key === "bluesky_handle");
+    const xKeyRow = stData.keys.find((k) => k.key === "x_api_key");
+    assert.equal(bskyHandleRow.source, "env");
+    assert.equal(bskyHandleRow.configured, true);
+    assert.equal(xKeyRow.source, "db");
+    assert.equal(xKeyRow.configured, true);
+    assert.equal(typeof stData.encryptionActive, "boolean");
+    assert.ok(stData.spoilerRulesCount >= 1);
+    assert.equal(stData.emailDefaults.reply_to, "reply@claravance.example");
+
+    const stClearRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/settings", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ clear: ["x_api_key", "x_api_secret"] }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(stClearRes.status, 200);
+    const stClearJson = await stClearRes.json();
+    assert.deepEqual(stClearJson.cleared, ["x_api_key", "x_api_secret"]);
+
+    const stAfterClear = await (
+      await worker.fetch(new Request("https://claravance.example/api/dashboard/settings", { headers: authHeaders }), env, {})
+    ).json();
+    assert.equal(stAfterClear.keys.find((k) => k.key === "x_api_key").configured, false);
+
+    // Mock Resend API and test POST /api/dashboard/email/test-connection
+    globalThis.fetch = async (url) => {
+      if (String(url) === "https://api.resend.com/emails") {
+        return new Response(JSON.stringify({ id: "re_msg_test_1" }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch in email test: ${url}`);
+    };
+    const emailTestRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/email/test-connection", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ to: "reader@example.com", provider: "resend" }),
+      }),
+      env,
+      {},
+    );
+    assert.equal(emailTestRes.status, 200);
+    const emailTestJson = await emailTestRes.json();
+    assert.equal(emailTestJson.ok, true);
+    assert.equal(emailTestJson.provider, "resend");
+
+    // Blog post update with empty body_md preserves existing body_html
+    await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "harbor-update", title: "Original Title", body_md: "Preserved body paragraph." }),
+      }),
+      env,
+      {},
+    );
+    await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/posts", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ id: "harbor-update", title: "Renamed Title", body_md: "" }),
+      }),
+      env,
+      {},
+    );
+    const updatedPostRow = await db.prepare("SELECT title, body_html FROM posts WHERE id = 'harbor-update'").first();
+    assert.equal(updatedPostRow.title, "Renamed Title");
+    assert.match(updatedPostRow.body_html, /Preserved body paragraph/);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();

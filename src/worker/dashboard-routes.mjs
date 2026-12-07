@@ -18,8 +18,34 @@ import {
   testSocialConnection,
   isPermanentSocialError,
   sendConfiguredEmail,
+  sendEmailResend,
+  sendEmailSes,
 } from "./platforms.mjs";
 import { SOCIAL_STUDIO_JS } from "./social-studio.mjs";
+
+const ENV_SETTING_NAMES = {
+  ses_access_key_id: "SES_ACCESS_KEY_ID",
+  ses_secret_access_key: "SES_SECRET_ACCESS_KEY",
+  ses_region: "SES_REGION",
+  resend_api_key: "RESEND_API_KEY",
+  email_provider: "EMAIL_PROVIDER",
+  from_email: "FROM_EMAIL",
+  from_name: "FROM_NAME",
+  reply_to: "REPLY_TO",
+  bluesky_handle: "BLUESKY_HANDLE",
+  bluesky_app_password: "BLUESKY_APP_PASSWORD",
+  x_api_key: "X_API_KEY",
+  x_api_secret: "X_API_SECRET",
+  x_access_token: "X_ACCESS_TOKEN",
+  x_access_secret: "X_ACCESS_SECRET",
+  meta_page_id: "META_PAGE_ID",
+  meta_access_token: "META_ACCESS_TOKEN",
+  meta_app_id: "META_APP_ID",
+  meta_app_secret: "META_APP_SECRET",
+  ig_user_id: "IG_USER_ID",
+  threads_user_id: "THREADS_USER_ID",
+  threads_access_token: "THREADS_ACCESS_TOKEN",
+};
 
 const SECRET_KEYS = [
   "ses_access_key_id",
@@ -439,14 +465,24 @@ export async function handleDashboardRequest(request, env, ctx) {
       savedMap.set(r.key, r);
     }
     const allKeys = [...SECRET_KEYS, ...PLAIN_SETTING_KEYS];
-    const keys = allKeys.map((k) => ({
-      key: k,
-      secret: SECRET_KEYS.includes(k),
-      configured: savedMap.has(k),
-      hint: savedMap.get(k)?.hint || "",
-      updated_at: savedMap.get(k)?.updated_at || null,
-    }));
+    const keys = allKeys.map((k) => {
+      const dbRow = savedMap.get(k);
+      const envName = ENV_SETTING_NAMES[k];
+      const envRaw = envName && env?.[envName] ? String(env[envName]) : "";
+      const isSecret = SECRET_KEYS.includes(k);
+      const fromDb = Boolean(dbRow);
+      const fromEnv = !fromDb && Boolean(envRaw);
+      return {
+        key: k,
+        secret: isSecret,
+        configured: fromDb || fromEnv,
+        source: fromDb ? "db" : fromEnv ? "env" : null,
+        hint: dbRow?.hint || (fromEnv ? (isSecret && k !== "bluesky_handle" ? maskHint(envRaw) : envRaw) : ""),
+        updated_at: dbRow?.updated_at || null,
+      };
+    });
     const config = await loadConfig(env, request.url);
+    const spoilerRules = await loadActiveSpoilerRules(env);
     const isFlagTrue = (v) =>
       v === true || ["true", "1", "yes"].includes(String(v || "").trim().toLowerCase());
     const managedEmail = Boolean(
@@ -455,14 +491,25 @@ export async function handleDashboardRequest(request, env, ctx) {
         config?.managed_email === true ||
         config?.managed_email?.enabled === true,
     );
-    return jsonResponse({ keys, managedEmail });
+    return jsonResponse({
+      keys,
+      managedEmail,
+      encryptionActive: Boolean(env?.SETTINGS_KEY || env?.SESSION_SECRET || env?.ADMIN_PASSWORD),
+      spoilerRulesCount: spoilerRules.length,
+      emailDefaults: {
+        from_email: savedMap.get("from_email")?.hint || config?.email?.from_email || "",
+        from_name: savedMap.get("from_name")?.hint || config?.email?.from_name || config?.author?.name || "",
+        reply_to: savedMap.get("reply_to")?.hint || config?.email?.reply_to || "",
+      },
+    });
   }
 
   if (method === "POST" && path === "/api/dashboard/settings") {
     const body = await parseJsonBody(request);
     const values = body?.values && typeof body.values === "object" ? body.values : body;
+    const clearList = Array.isArray(body?.clear) ? body.clear : [];
     const encSecret = env?.SETTINGS_KEY || env?.SESSION_SECRET || env?.ADMIN_PASSWORD;
-    if (!encSecret) {
+    if (!encSecret && Object.keys(values || {}).length > 0) {
       return jsonResponse({ ok: false, error: "SETTINGS_KEY is not configured" }, 500);
     }
 
@@ -474,7 +521,7 @@ export async function handleDashboardRequest(request, env, ctx) {
 
       const isSecret = SECRET_KEYS.includes(key);
       const storedVal = isSecret ? await encryptValue(encSecret, valStr) : valStr;
-      const hint = isSecret ? maskHint(valStr) : valStr;
+      const hint = isSecret && key !== "bluesky_handle" ? maskHint(valStr) : valStr;
 
       await env.DB.prepare(
         `INSERT INTO settings (key, value, hint, updated_at)
@@ -485,7 +532,50 @@ export async function handleDashboardRequest(request, env, ctx) {
         .run();
       updated.push(key);
     }
-    return jsonResponse({ ok: true, updated });
+
+    const cleared = [];
+    for (const rawKey of clearList) {
+      const key = String(rawKey || "").trim();
+      if (!SECRET_KEYS.includes(key) && !PLAIN_SETTING_KEYS.includes(key)) continue;
+      await env.DB.prepare("DELETE FROM settings WHERE key = ?").bind(key).run();
+      if (key === "meta_access_token") {
+        await env.DB.prepare("DELETE FROM settings WHERE key = 'meta_token_refreshed_at'").run();
+      } else if (key === "threads_access_token") {
+        await env.DB.prepare("DELETE FROM settings WHERE key = 'threads_token_refreshed_at'").run();
+      }
+      cleared.push(key);
+    }
+    return jsonResponse({ ok: true, updated, cleared });
+  }
+
+  if (method === "POST" && path === "/api/dashboard/email/test-connection") {
+    const body = await parseJsonBody(request);
+    const to = String(body.to || "").trim();
+    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      return jsonResponse({ ok: false, error: "Enter a valid recipient email address." }, 400);
+    }
+    const provider = String(body.provider || "").trim().toLowerCase();
+    const settings = await loadSettings(env);
+    const config = await loadConfig(env, request.url);
+    const payload = {
+      to,
+      fromEmail: settings.from_email || config?.email?.from_email || "newsletter@example.invalid",
+      fromName: settings.from_name || config?.email?.from_name || config?.site_title || "PlotLint Press",
+      replyTo: settings.reply_to || config?.email?.reply_to || settings.from_email || config?.email?.from_email,
+      subject: `${config?.site_title || "PlotLint Press"} — Email Connection Verified`,
+      html: `<p>Your email delivery configuration for <strong>${config?.site_title || "PlotLint Press"}</strong> is connected and sending cleanly.</p>`,
+      text: `Your email delivery configuration for ${config?.site_title || "PlotLint Press"} is connected and sending cleanly.`,
+    };
+    try {
+      let sent;
+      if (provider === "resend") sent = await sendEmailResend(payload, settings);
+      else if (provider === "ses") sent = await sendEmailSes(payload, settings);
+      else sent = await sendConfiguredEmail(payload, settings);
+      const usedProvider = provider || settings.email_provider || (settings.resend_api_key ? "resend" : "ses");
+      return jsonResponse({ ok: true, to, provider: usedProvider, messageId: sent?.messageId || null });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || "Email test send failed" }, 502);
+    }
   }
 
   if (method === "GET" && path === "/api/dashboard/posts") {
@@ -502,15 +592,29 @@ export async function handleDashboardRequest(request, env, ctx) {
       return jsonResponse({ ok: false, error: "Post title is required" }, 400);
     }
 
-    const id = String(body.id || "").trim() || slugify(title) || randomId("post");
+    const rawExplicitId = String(body.id || "").trim();
+    const existingPost = rawExplicitId
+      ? await env.DB.prepare("SELECT * FROM posts WHERE id = ?").bind(rawExplicitId).first()
+      : null;
+    const id = rawExplicitId || slugify(title) || randomId("post");
     const mdRaw = body.body_md ?? body.body_markdown ?? body.markdown;
-    const bodyHtml = typeof mdRaw === "string" ? renderMarkdown(mdRaw) : String(body.body_html || "");
-    const readTime =
-      body.read_time ||
-      estimateReadTime(typeof mdRaw === "string" ? mdRaw : bodyHtml.replace(/<[^>]+>/g, " "));
-    const excerpt =
-      body.excerpt ??
-      (bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180) || null);
+    const preserveExistingBody =
+      Boolean(existingPost) &&
+      typeof body.body_html !== "string" &&
+      (mdRaw === undefined || (typeof mdRaw === "string" && mdRaw.trim() === ""));
+    const bodyHtml = preserveExistingBody
+      ? existingPost.body_html
+      : typeof mdRaw === "string"
+        ? renderMarkdown(mdRaw)
+        : String(body.body_html || "");
+    const readTime = preserveExistingBody
+      ? body.read_time || existingPost.read_time
+      : body.read_time ||
+        estimateReadTime(typeof mdRaw === "string" ? mdRaw : bodyHtml.replace(/<[^>]+>/g, " "));
+    const excerpt = preserveExistingBody
+      ? body.excerpt ?? existingPost.excerpt
+      : body.excerpt ??
+        (bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180) || null);
     const publishAt = String(body.publish_at || nowIso).trim() || nowIso;
     const status = body.status === "draft" ? "draft" : "published";
     const featured = body.featured ? 1 : 0;
