@@ -1329,6 +1329,84 @@ ${jsonLdScripts}
       gap: 0.65rem;
       font-size: 0.9rem;
     }
+    /* Editorial KPI & Chart.js Visual Reporting */
+    .dash-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1rem;
+    }
+    .dash-kpi-card {
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-top: 3px solid var(--accent);
+      border-radius: 14px;
+      padding: 1rem 1.15rem;
+      display: grid;
+      gap: 0.25rem;
+    }
+    .dash-kpi-card.is-sage { border-top-color: var(--sage); }
+    .dash-kpi-card.is-ink { border-top-color: var(--ink); }
+    .dash-kpi-label {
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .dash-kpi-num {
+      font-family: var(--serif);
+      font-size: clamp(1.7rem, 2.4vw, 2.15rem);
+      font-weight: 700;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+    .dash-kpi-sub {
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .dash-charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      margin-top: 0.5rem;
+    }
+    .dash-chart-card {
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      padding: 1.05rem 1.15rem;
+      display: grid;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+    .dash-chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .dash-chart-head h2,
+    .dash-chart-head h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 1.12rem;
+    }
+    .dash-chart-sub {
+      margin: 0.15rem 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .dash-chart-wrap {
+      position: relative;
+      height: 250px;
+      width: 100%;
+    }
+    .dash-chart-wrap.is-compact { height: 210px; }
+    @media (max-width: 900px) {
+      .dash-charts-grid { grid-template-columns: minmax(0, 1fr); }
+    }
   </style>
 </head>
 <body class="theme-${escapeHtml(theme)}${dashboardShell ? " is-dashboard-shell" : ""}">
@@ -2290,6 +2368,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
     </div>
   </section>
 </div>
+<script src="/api/dashboard/chart.js"></script>
 <script src="/api/dashboard/social-studio.js"></script>
 <script>
 (function () {
@@ -2541,6 +2620,57 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       .trim()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
+  }
+
+  var activeCharts = [];
+  function destroyDashboardCharts() {
+    while (activeCharts.length) {
+      var ch = activeCharts.pop();
+      try { if (ch && typeof ch.destroy === "function") ch.destroy(); } catch (e) {}
+    }
+  }
+
+  function hexToRgba(colorStr, alpha) {
+    var s = String(colorStr || "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(s)) {
+      var n = parseInt(s.slice(1), 16);
+      return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + alpha + ")";
+    }
+    if (/^#[0-9a-f]{3}$/i.test(s)) {
+      var r = parseInt(s[1] + s[1], 16);
+      var g = parseInt(s[2] + s[2], 16);
+      var b = parseInt(s[3] + s[3], 16);
+      return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+    }
+    return s || ("rgba(184, 54, 48, " + alpha + ")");
+  }
+
+  function getChartTheme() {
+    var cs = window.getComputedStyle ? window.getComputedStyle(document.body || document.documentElement) : null;
+    var val = function (name, fb) { return (cs && cs.getPropertyValue(name).trim()) || fb; };
+    return {
+      ink: val("--ink", "#1c1917"),
+      muted: val("--muted", "#57534e"),
+      rule: val("--rule", "#e5dfd5"),
+      accent: val("--accent", "#b83630"),
+      sage: val("--sage", "#246a52"),
+      danger: val("--danger", "#b42318"),
+      card: val("--card", "#ffffff"),
+      slate: "#4b6b88",
+      amber: "#c27803"
+    };
+  }
+
+  function createChart(canvasId, cfg) {
+    if (typeof window.Chart !== "function") return null;
+    var el = document.getElementById(canvasId);
+    if (!el || !el.getContext) return null;
+    var baseOpts = cfg && cfg.options ? cfg.options : {};
+    var nextOpts = Object.assign({ animation: false, transitions: { resize: { animation: { duration: 0 } } } }, baseOpts);
+    var nextCfg = Object.assign({}, cfg, { options: nextOpts });
+    var instance = new window.Chart(el, nextCfg);
+    activeCharts.push(instance);
+    return instance;
   }
 
   function renderHelpCard(title, intro, glossaryItems, docLinks, openByDefault) {
@@ -2802,6 +2932,7 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
       if (active) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
+    destroyDashboardCharts();
     dashView.innerHTML = "<p class=\\"muted\\">Loading " + esc(meta.title) + "...</p>";
     try {
       if (tab === "overview") {
@@ -2811,6 +2942,12 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ? "Active spoiler-protected books: " + cachedSpoilerRules.map(function (r) { return esc(r.title) + " (" + esc(r.terms_count) + " protected terms)"; }).join(", ")
           : "No unpublished or drafting books are adding spoiler rules right now.";
         var leakDisabled = cachedSpoilerRules.length === 0 ? " disabled" : "";
+        var totalSubs = (o.subscribers.active || 0) + (o.subscribers.pending || 0);
+        var confirmRate = totalSubs > 0 ? Math.round(((o.subscribers.active || 0) / totalSubs) * 100) : 0;
+        var eng = o.engagement || {};
+        var totalSocialPosts = (o.social.posted || 0) + (o.social.queued || 0) + (o.social.draft || 0) + (o.social.failed || 0);
+        var anData = o.analytics || {};
+
         dashView.innerHTML = renderHelpCard(
           "What these numbers mean & how Spoiler Guard works",
           "Your Overview summarizes reader growth, outgoing emails, social queue status, and active spoiler protection.",
@@ -2824,13 +2961,18 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ],
           false
         ) +
-          "<h2 class=\\"sr-only\\">Publishing Overview</h2><div class=\\"grid\\">" +
-          "<div class=\\"card\\"><strong>Catalog</strong><p>" + esc(o.booksCount || 0) + " book(s) synced</p></div>" +
-          "<div class=\\"card\\"><strong>Subscribers</strong><p>" + esc(o.subscribers.active) + " active / " + esc(o.subscribers.pending) + " pending</p></div>" +
-          "<div class=\\"card\\"><strong>Newsletters</strong><p>" + esc(o.newsletters.queued) + " queued / " + esc(o.newsletters.sent) + " sent</p></div>" +
-          "<div class=\\"card\\"><strong>Social Studio</strong><p>" + esc(o.social.queued) + " queued / " + esc(o.social.draft || 0) + " draft / " + esc(o.social.posted) + " posted / " + esc(o.social.failed) + " failed</p></div>" +
-          "<div class=\\"card\\"><strong>Email &amp; Link Engagement</strong><p>" + esc(o.engagement ? o.engagement.opens : 0) + " opens / " + esc(o.engagement ? (o.engagement.clicks || o.engagement.linkClicks || 0) : 0) + " tracked clicks</p></div>" +
-          "<div class=\\"card\\"><strong>Open Replies</strong><p>" + esc(o.replies.open) + " awaiting review</p></div>" +
+          "<h2 class=\\"sr-only\\">Publishing Overview Metrics</h2>" +
+          "<div class=\\"dash-kpi-grid\\">" +
+          "<div class=\\"dash-kpi-card is-sage\\"><span class=\\"dash-kpi-label\\">Active Subscribers</span><span class=\\"dash-kpi-num\\">" + esc(o.subscribers.active || 0) + "</span><span class=\\"dash-kpi-sub\\">" + esc(confirmRate) + "% confirmed &middot; " + esc(o.subscribers.pending || 0) + " pending</span></div>" +
+          "<div class=\\"dash-kpi-card\\"><span class=\\"dash-kpi-label\\">Email &amp; Link Engagement</span><span class=\\"dash-kpi-num\\">" + esc((eng.opens || 0) + (eng.linkClicks || eng.clicks || 0)) + "</span><span class=\\"dash-kpi-sub\\">" + esc(eng.opens || 0) + " opens &middot; " + esc(eng.linkClicks || eng.clicks || 0) + " tracked clicks</span></div>" +
+          "<div class=\\"dash-kpi-card\\"><span class=\\"dash-kpi-label\\">Social Autopilot</span><span class=\\"dash-kpi-num\\">" + esc(totalSocialPosts) + "</span><span class=\\"dash-kpi-sub\\">" + esc(o.social.posted || 0) + " posted &middot; " + esc(o.social.queued || 0) + " scheduled &middot; " + esc(o.replies.open || 0) + " replies</span></div>" +
+          "<div class=\\"dash-kpi-card is-ink\\"><span class=\\"dash-kpi-label\\">Catalog &amp; Dispatches</span><span class=\\"dash-kpi-num\\">" + esc(o.booksCount || 0) + " books</span><span class=\\"dash-kpi-sub\\">" + esc(o.newsletters.sent || 0) + " newsletters sent &middot; " + esc(o.newsletters.queued || 0) + " queued</span></div>" +
+          "</div>" +
+          "<div class=\\"dash-charts-grid\\">" +
+          "<section class=\\"dash-chart-card\\"><div class=\\"dash-chart-head\\"><div><h3>Audience Growth</h3><p class=\\"dash-chart-sub\\">Cumulative confirmed &amp; pending reader signups over time</p></div></div><div class=\\"dash-chart-wrap\\"><canvas id=\\"chart-ov-growth\\" aria-label=\\"Audience growth line chart\\"></canvas></div></section>" +
+          "<section class=\\"dash-chart-card\\"><div class=\\"dash-chart-head\\"><div><h3>Newsletter Performance</h3><p class=\\"dash-chart-sub\\">Opens vs. reader link clicks across dispatches</p></div></div><div class=\\"dash-chart-wrap\\"><canvas id=\\"chart-ov-newsletters\\" aria-label=\\"Newsletter opens and clicks bar chart\\"></canvas></div></section>" +
+          "<section class=\\"dash-chart-card\\"><div class=\\"dash-chart-head\\"><div><h3>Social Channels Breakdown</h3><p class=\\"dash-chart-sub\\">Published, scheduled, draft, and blocked posts per network</p></div></div><div class=\\"dash-chart-wrap\\"><canvas id=\\"chart-ov-social\\" aria-label=\\"Social posts by platform stacked bar chart\\"></canvas></div></section>" +
+          "<section class=\\"dash-chart-card\\"><div class=\\"dash-chart-head\\"><div><h3>" + ((anData.topLinks && anData.topLinks.length) ? "Tracked Retailer &amp; Bonus Link Clicks" : "Subscriber Status Mix") + "</h3><p class=\\"dash-chart-sub\\">" + ((anData.topLinks && anData.topLinks.length) ? "Clicks recorded through /c/ tracked links" : "Confirmed vs. pending & unsubscribed breakdown") + "</p></div></div><div class=\\"dash-chart-wrap\\"><canvas id=\\"chart-ov-links\\" aria-label=\\"Link clicks and audience breakdown chart\\"></canvas></div></section>" +
           "</div>" +
           "<div style=\\"margin-top:1.25rem;display:flex;flex-wrap:wrap;gap:0.65rem;align-items:center;\\">" +
           "<button id=\\"dry-run-btn\\" class=\\"btn\\" type=\\"button\\">Run Scheduler Dry-Run</button>" +
@@ -2849,8 +2991,127 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "</div>" +
           "<div id=\\"spoiler-check-out\\" role=\\"status\\" aria-live=\\"polite\\" style=\\"margin-top:0.75rem;\\"></div>" +
           "</div>";
+
+        var ct = getChartTheme();
+        var growthPts = Array.isArray(anData.subscriberGrowth) && anData.subscriberGrowth.length
+          ? anData.subscriberGrowth
+          : [{ day: "Today", added: totalSubs, cumulative: totalSubs }];
+        createChart("chart-ov-growth", {
+          type: "line",
+          data: {
+            labels: growthPts.map(function (g) { return g.day; }),
+            datasets: [{
+              label: "Total Subscribers",
+              data: growthPts.map(function (g) { return g.cumulative; }),
+              borderColor: ct.sage,
+              backgroundColor: hexToRgba(ct.sage, 0.16),
+              fill: true,
+              tension: 0.32,
+              pointRadius: 4,
+              pointBackgroundColor: ct.sage
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: ct.muted, maxTicksLimit: 6 }, grid: { color: hexToRgba(ct.rule, 0.5) } },
+              y: { beginAtZero: true, ticks: { color: ct.muted, precision: 0 }, grid: { color: hexToRgba(ct.rule, 0.7) } }
+            }
+          }
+        });
+
+        var nlPts = Array.isArray(anData.newsletterPerformance) && anData.newsletterPerformance.length
+          ? anData.newsletterPerformance
+          : [{ label: "No dispatches yet", opens: 0, clicks: 0 }];
+        createChart("chart-ov-newsletters", {
+          type: "bar",
+          data: {
+            labels: nlPts.map(function (n) { return n.label; }),
+            datasets: [
+              { label: "Opens", data: nlPts.map(function (n) { return n.opens; }), backgroundColor: ct.accent, borderRadius: 6 },
+              { label: "Clicks", data: nlPts.map(function (n) { return n.clicks; }), backgroundColor: ct.sage, borderRadius: 6 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom", labels: { color: ct.ink, boxWidth: 12 } } },
+            scales: {
+              x: { ticks: { color: ct.muted }, grid: { display: false } },
+              y: { beginAtZero: true, ticks: { color: ct.muted, precision: 0 }, grid: { color: hexToRgba(ct.rule, 0.7) } }
+            }
+          }
+        });
+
+        var socPts = Array.isArray(anData.socialByPlatform) ? anData.socialByPlatform : [];
+        createChart("chart-ov-social", {
+          type: "bar",
+          data: {
+            labels: socPts.map(function (s) { return s.platform.charAt(0).toUpperCase() + s.platform.slice(1); }),
+            datasets: [
+              { label: "Posted", data: socPts.map(function (s) { return s.posted; }), backgroundColor: ct.sage, borderRadius: 4 },
+              { label: "Scheduled", data: socPts.map(function (s) { return s.queued; }), backgroundColor: ct.amber, borderRadius: 4 },
+              { label: "Draft", data: socPts.map(function (s) { return s.draft; }), backgroundColor: ct.slate, borderRadius: 4 },
+              { label: "Blocked/Failed", data: socPts.map(function (s) { return s.failed; }), backgroundColor: ct.danger, borderRadius: 4 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom", labels: { color: ct.ink, boxWidth: 12 } } },
+            scales: {
+              x: { stacked: true, ticks: { color: ct.muted }, grid: { display: false } },
+              y: { stacked: true, beginAtZero: true, ticks: { color: ct.muted, precision: 0 }, grid: { color: hexToRgba(ct.rule, 0.7) } }
+            }
+          }
+        });
+
+        var topLinks = Array.isArray(anData.topLinks) ? anData.topLinks : [];
+        if (topLinks.length) {
+          createChart("chart-ov-links", {
+            type: "bar",
+            data: {
+              labels: topLinks.map(function (lk) { return lk.label.length > 26 ? lk.label.slice(0, 24) + "..." : lk.label; }),
+              datasets: [{ label: "Clicks", data: topLinks.map(function (lk) { return lk.clicks; }), backgroundColor: ct.accent, borderRadius: 6 }]
+            },
+            options: {
+              indexAxis: "y",
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { beginAtZero: true, ticks: { color: ct.muted, precision: 0 }, grid: { color: hexToRgba(ct.rule, 0.7) } },
+                y: { ticks: { color: ct.ink }, grid: { display: false } }
+              }
+            }
+          });
+        } else {
+          createChart("chart-ov-links", {
+            type: "doughnut",
+            data: {
+              labels: ["Active", "Pending Confirm", "Unsubscribed"],
+              datasets: [{
+                data: [o.subscribers.active || 0, o.subscribers.pending || 0, o.subscribers.unsubscribed || 0],
+                backgroundColor: [ct.sage, ct.amber, ct.slate],
+                borderColor: ct.card,
+                borderWidth: 2
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { position: "bottom", labels: { color: ct.ink, boxWidth: 12 } } }
+            }
+          });
+        }
       } else if (tab === "books") {
         var bRes = await api("/api/dashboard/books");
+        var bItems = bRes.items || [];
+        var booksChartHtml = bItems.length
+          ? "<section class=\\"dash-chart-card\\" style=\\"margin-bottom:1rem;\\"><div class=\\"dash-chart-head\\"><div><h2>Series Word Count Comparison</h2><p class=\\"dash-chart-sub\\">Word counts across published and upcoming titles</p></div></div><div class=\\"dash-chart-wrap is-compact\\"><canvas id=\\"chart-books-words\\" aria-label=\\"Book word count comparison chart\\"></canvas></div></section>"
+          : "";
         dashView.innerHTML = renderHelpCard(
           "How your Books Catalog & Spoiler Protection work",
           "Edit book blurbs, prices, status, and store links here anytime without re-syncing from your computer.",
@@ -2864,8 +3125,9 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ],
           false
         ) +
+          booksChartHtml +
           "<h2 class=\\"sr-only\\">Book Metadata &amp; Store Links</h2>" +
-          ((bRes.items || []).map(function (b) {
+          (bItems.map(function (b) {
             var sl = {};
             var sg = {};
             var art = {};
@@ -2914,6 +3176,31 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               "<div style=\\"display:flex;flex-wrap:wrap;gap:0.5rem;\\"><button class=\\"btn btn-sm\\" type=\\"submit\\">Save Book Metadata</button> <a class=\\"btn btn-sm btn-outline\\" href=\\"/books/" + esc(b.book_id) + "\\">View Public Page</a></div>" +
               "</div></form>";
           }).join("") || "<p class=\\"muted\\">No books cataloged yet.</p>");
+        if (bItems.length) {
+          var ctBooks = getChartTheme();
+          createChart("chart-books-words", {
+            type: "bar",
+            data: {
+              labels: bItems.map(function (b) { return b.title; }),
+              datasets: [{
+                label: "Word Count",
+                data: bItems.map(function (b) { return Number(b.word_count || 0); }),
+                backgroundColor: bItems.map(function (b) { return b.status === "published" ? ctBooks.sage : ctBooks.accent; }),
+                borderRadius: 6
+              }]
+            },
+            options: {
+              indexAxis: "y",
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { beginAtZero: true, ticks: { color: ctBooks.muted }, grid: { color: hexToRgba(ctBooks.rule, 0.7) } },
+                y: { ticks: { color: ctBooks.ink }, grid: { display: false } }
+              }
+            }
+          });
+        }
       } else if (tab === "posts") {
         var pRes = await api("/api/dashboard/posts");
         cachedPosts = pRes.items || [];
@@ -3102,6 +3389,9 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           "<p id=\\"automation-form-error\\" class=\\"muted\\" role=\\"alert\\" style=\\"color:var(--danger);margin:0;\\"></p>" +
           "</div></form>" +
           "<h2 style=\\"margin:1.25rem 0 0.65rem;font-size:1.15rem;\\">Configured Sequences (" + cachedAutomations.length + ")</h2>" +
+          (cachedAutomations.length
+            ? "<section class=\\"dash-chart-card\\" style=\\"margin-bottom:0.9rem;\\"><div class=\\"dash-chart-head\\"><div><h3>Sequence Enrollment Funnel</h3><p class=\\"dash-chart-sub\\">Completed vs. in-progress subscribers per drip sequence</p></div></div><div class=\\"dash-chart-wrap is-compact\\"><canvas id=\\"chart-auto-funnel\\" aria-label=\\"Automation enrollment funnel chart\\"></canvas></div></section>"
+            : "") +
           (cachedAutomations.map(function (seq) {
             var steps = (seq.steps || []).slice().sort(function (a, b) { return (a.step_order || 0) - (b.step_order || 0); });
             var stepsHtml = steps.map(function (st) {
@@ -3125,6 +3415,29 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               (stepsHtml || "<p class=\\"muted\\" style=\\"margin-top:0.65rem;\\">No steps configured yet.</p>") +
               "</div>";
           }).join("") || "<p class=\\"muted\\">No automation sequences configured yet.</p>");
+        if (cachedAutomations.length) {
+          var ctAuto = getChartTheme();
+          createChart("chart-auto-funnel", {
+            type: "bar",
+            data: {
+              labels: cachedAutomations.map(function (s) { return s.name || s.id; }),
+              datasets: [
+                { label: "Completed", data: cachedAutomations.map(function (s) { return Number(s.completed_count || 0); }), backgroundColor: ctAuto.sage, borderRadius: 5, maxBarThickness: 42 },
+                { label: "In Progress", data: cachedAutomations.map(function (s) { return Number(s.active_count || 0); }), backgroundColor: ctAuto.accent, borderRadius: 5, maxBarThickness: 42 }
+              ]
+            },
+            options: {
+              indexAxis: "y",
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { position: "bottom", labels: { color: ctAuto.ink, boxWidth: 12 } } },
+              scales: {
+                x: { stacked: true, beginAtZero: true, ticks: { color: ctAuto.muted, precision: 0 }, grid: { color: hexToRgba(ctAuto.rule, 0.7) } },
+                y: { stacked: true, ticks: { color: ctAuto.ink }, grid: { display: false } }
+              }
+            }
+          });
+        }
       } else if (tab === "social" || tab === "replies") {
         dashView.innerHTML = "<h2 class=\\"sr-only\\">Social Studio</h2><div id=\\"social-studio-host\\"><p class=\\"muted\\">Loading Social Studio...</p></div>";
         var studioHost = document.getElementById("social-studio-host");
@@ -3237,6 +3550,19 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           var tArr = Array.isArray(it.tags) ? it.tags : [];
           tArr.forEach(function (tg) { if (tg && knownTags.indexOf(tg) === -1) knownTags.push(tg); });
         });
+        var subStatusCounts = { active: 0, pending: 0, unsubscribed: 0 };
+        var tagFreq = {};
+        subItems.forEach(function (it) {
+          if (it.status === "active") subStatusCounts.active += 1;
+          else if (it.status === "pending") subStatusCounts.pending += 1;
+          else subStatusCounts.unsubscribed += 1;
+          (Array.isArray(it.tags) ? it.tags : []).forEach(function (tg) {
+            if (tg) tagFreq[tg] = (tagFreq[tg] || 0) + 1;
+          });
+        });
+        var tagEntries = Object.keys(tagFreq).map(function (k) { return { tag: k, count: tagFreq[k] }; })
+          .sort(function (a, b) { return b.count - a.count; }).slice(0, 8);
+
         dashView.innerHTML = renderHelpCard(
           "How Subscribers & Reader Tags work",
           "Filter readers by interest tag or click a tag pill to target specific book fans with dedicated newsletters or drip sequences.",
@@ -3249,7 +3575,11 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
           ],
           false
         ) +
-          "<h2 class=\\"sr-only\\">Subscribers Directory</h2>" +
+          "<h2 class=\\"sr-only\\">Subscriber Visual Overview &amp; Directory</h2>" +
+          "<div class=\\"dash-charts-grid\\" style=\\"margin-bottom:1rem;\\">" +
+          "<section class=\\"dash-chart-card\\"><div class=\\"dash-chart-head\\"><div><h3>Subscriber Status</h3><p class=\\"dash-chart-sub\\">Confirmed readers vs. pending opt-ins</p></div></div><div class=\\"dash-chart-wrap is-compact\\"><canvas id=\\"chart-sub-status\\" aria-label=\\"Subscriber status breakdown chart\\"></canvas></div></section>" +
+          "<section class=\\"dash-chart-card\\"><div class=\\"dash-chart-head\\"><div><h3>Top Reader Tags</h3><p class=\\"dash-chart-sub\\">Audience interest segments in current list</p></div></div><div class=\\"dash-chart-wrap is-compact\\"><canvas id=\\"chart-sub-tags\\" aria-label=\\"Reader tags frequency chart\\"></canvas></div></section>" +
+          "</div>" +
           "<form id=\\"subscriber-filter-form\\" class=\\"card\\" style=\\"margin-bottom:1rem;\\">" +
           "<div style=\\"display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;\\">" +
           "<input id=\\"sub-tag-filter\\" name=\\"tag\\" aria-label=\\"Filter subscribers by tag\\" value=\\"" + esc(subscriberTagFilter) + "\\" placeholder=\\"Filter by tag (e.g. reader-magnet)\\" style=\\"flex:1 1 220px;padding:0.45rem;\\">" +
@@ -3275,6 +3605,47 @@ export function renderDashboardHtml({ config, siteUrl, authenticated = false }) 
               "<button class=\\"btn btn-sm btn-outline\\" type=\\"submit\\">Save Tags</button>" +
               "</form></div>";
           }).join("") || "<p class=\\"muted\\">No subscribers" + (subscriberTagFilter ? " matching tag &ldquo;" + esc(subscriberTagFilter) + "&rdquo;" : "") + ".</p>");
+
+        var ctSub = getChartTheme();
+        createChart("chart-sub-status", {
+          type: "doughnut",
+          data: {
+            labels: ["Active", "Pending Confirm", "Unsubscribed"],
+            datasets: [{
+              data: [subStatusCounts.active, subStatusCounts.pending, subStatusCounts.unsubscribed],
+              backgroundColor: [ctSub.sage, ctSub.amber, ctSub.slate],
+              borderColor: ctSub.card,
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom", labels: { color: ctSub.ink, boxWidth: 12 } } }
+          }
+        });
+        createChart("chart-sub-tags", {
+          type: "bar",
+          data: {
+            labels: tagEntries.length ? tagEntries.map(function (t) { return t.tag; }) : ["No tags yet"],
+            datasets: [{
+              label: "Subscribers",
+              data: tagEntries.length ? tagEntries.map(function (t) { return t.count; }) : [0],
+              backgroundColor: ctSub.accent,
+              borderRadius: 6
+            }]
+          },
+          options: {
+            indexAxis: "y",
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { beginAtZero: true, ticks: { color: ctSub.muted, precision: 0 }, grid: { color: hexToRgba(ctSub.rule, 0.7) } },
+              y: { ticks: { color: ctSub.ink }, grid: { display: false } }
+            }
+          }
+        });
       } else if (tab === "announcements") {
         var an = await api("/api/dashboard/announcements");
         dashView.innerHTML = renderHelpCard(

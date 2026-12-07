@@ -22,6 +22,7 @@ import {
   sendEmailSes,
 } from "./platforms.mjs";
 import { SOCIAL_STUDIO_JS } from "./social-studio.mjs";
+import { CHART_JS_UMD } from "./chart-vendor.mjs";
 
 const ENV_SETTING_NAMES = {
   ses_access_key_id: "SES_ACCESS_KEY_ID",
@@ -251,6 +252,16 @@ export async function handleDashboardRequest(request, env, ctx) {
     });
   }
 
+  if (method === "GET" && path === "/api/dashboard/chart.js") {
+    return new Response(CHART_JS_UMD, {
+      status: 200,
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "public, max-age=86400",
+      },
+    });
+  }
+
   if (method === "POST" && path === "/api/dashboard/login") {
     const body = await parseJsonBody(request);
     const password = String(body.password || "");
@@ -353,6 +364,147 @@ export async function handleDashboardRequest(request, env, ctx) {
     const socM = toMap(socRows);
     const evM = toMap(evRows, "type");
 
+    // Rich analytics datasets for Chart.js dashboard reporting
+    const growthRows =
+      (
+        await env.DB.prepare(
+          "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS added FROM subscribers WHERE created_at IS NOT NULL GROUP BY day ORDER BY day ASC LIMIT 60",
+        ).all()
+      )?.results || [];
+    let runningTotal = 0;
+    const subscriberGrowth = growthRows.map((r) => {
+      const added = Number(r.added || 0);
+      runningTotal += added;
+      return { day: String(r.day || ""), added, cumulative: runningTotal };
+    });
+
+    const tagCounts = new Map();
+    try {
+      const tagRows =
+        (await env.DB.prepare("SELECT tags FROM subscribers WHERE status != 'unsubscribed'").all())?.results || [];
+      for (const tr of tagRows) {
+        for (const tg of parseTagList(tr.tags)) {
+          tagCounts.set(tg, (tagCounts.get(tg) || 0) + 1);
+        }
+      }
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+    const subscriberTags = Array.from(tagCounts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
+    const nlList =
+      (
+        await env.DB.prepare(
+          "SELECT id, subject, status, send_at FROM newsletters ORDER BY send_at DESC LIMIT 8",
+        ).all()
+      )?.results || [];
+    const nlEvRows =
+      (
+        await env.DB.prepare(
+          "SELECT newsletter_id, type, COUNT(*) AS cnt FROM events WHERE newsletter_id IS NOT NULL AND type IN ('open', 'click') GROUP BY newsletter_id, type",
+        ).all()
+      )?.results || [];
+    const nlEvMap = new Map();
+    for (const er of nlEvRows) {
+      const id = String(er.newsletter_id || "");
+      const cur = nlEvMap.get(id) || { opens: 0, clicks: 0 };
+      if (er.type === "open") cur.opens = Number(er.cnt || 0);
+      if (er.type === "click") cur.clicks = Number(er.cnt || 0);
+      nlEvMap.set(id, cur);
+    }
+    const newsletterPerformance = nlList
+      .slice()
+      .reverse()
+      .map((nl) => {
+        const stats = nlEvMap.get(nl.id) || { opens: 0, clicks: 0 };
+        const rawLabel = String(nl.subject || nl.id || "Issue");
+        return {
+          id: nl.id,
+          label: rawLabel.length > 26 ? `${rawLabel.slice(0, 24)}...` : rawLabel,
+          status: nl.status,
+          opens: stats.opens,
+          clicks: stats.clicks,
+        };
+      });
+
+    const platRaw =
+      (
+        await env.DB.prepare(
+          "SELECT platform, status, COUNT(*) AS cnt FROM social_posts GROUP BY platform, status",
+        ).all()
+      )?.results || [];
+    const platNames = ["bluesky", "x", "threads", "facebook", "instagram"];
+    const platMap = new Map(platNames.map((p) => [p, { platform: p, posted: 0, queued: 0, draft: 0, failed: 0 }]));
+    for (const pr of platRaw) {
+      const key = String(pr.platform || "").toLowerCase();
+      if (!platMap.has(key)) {
+        platMap.set(key, { platform: key, posted: 0, queued: 0, draft: 0, failed: 0 });
+      }
+      const entry = platMap.get(key);
+      const cnt = Number(pr.cnt || 0);
+      if (pr.status === "posted") entry.posted += cnt;
+      else if (pr.status === "queued" || pr.status === "processing" || pr.status === "posting") entry.queued += cnt;
+      else if (pr.status === "draft") entry.draft += cnt;
+      else if (pr.status === "failed") entry.failed += cnt;
+    }
+    const socialByPlatform = Array.from(platMap.values());
+
+    const topLinks = (
+      (
+        await env.DB.prepare(
+          "SELECT id, label, book_id, clicks FROM links ORDER BY clicks DESC LIMIT 8",
+        ).all()
+      )?.results || []
+    ).map((lk) => ({
+      id: lk.id,
+      label: String(lk.label || lk.book_id || lk.id),
+      book_id: lk.book_id || null,
+      clicks: Number(lk.clicks || 0),
+    }));
+
+    let automationFunnel = [];
+    try {
+      const autoRows = (await env.DB.prepare("SELECT id, name FROM automations ORDER BY created_at ASC").all())?.results || [];
+      const enrRows =
+        (
+          await env.DB.prepare(
+            "SELECT automation_id, status, COUNT(*) AS cnt FROM automation_enrollments GROUP BY automation_id, status",
+          ).all()
+        )?.results || [];
+      const enrMap = new Map();
+      for (const er of enrRows) {
+        const cur = enrMap.get(er.automation_id) || { active: 0, completed: 0, total: 0 };
+        const cnt = Number(er.cnt || 0);
+        if (er.status === "active") cur.active += cnt;
+        else if (er.status === "completed") cur.completed += cnt;
+        cur.total += cnt;
+        enrMap.set(er.automation_id, cur);
+      }
+      automationFunnel = autoRows.map((a) => {
+        const e = enrMap.get(a.id) || { active: 0, completed: 0, total: 0 };
+        return { id: a.id, name: String(a.name || a.id), total: e.total, active: e.active, completed: e.completed };
+      });
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+
+    const catalogWords = (
+      (
+        await env.DB.prepare(
+          "SELECT book_id, title, status, word_count, chapter_count FROM books_catalog ORDER BY number ASC",
+        ).all()
+      )?.results || []
+    ).map((b) => ({
+      book_id: b.book_id,
+      title: String(b.title || b.book_id),
+      status: String(b.status || "planned"),
+      word_count: Number(b.word_count || 0),
+      chapter_count: Number(b.chapter_count || 0),
+    }));
+
     return jsonResponse({
       booksCount: Number(booksRow?.cnt || 0),
       subscribers: {
@@ -380,6 +532,15 @@ export async function handleDashboardRequest(request, env, ctx) {
         complaints: evM.complaint || 0,
         trackedLinks: Number(linkRow?.links_count || 0),
         linkClicks: Number(linkRow?.clicks || 0),
+      },
+      analytics: {
+        subscriberGrowth,
+        subscriberTags,
+        newsletterPerformance,
+        socialByPlatform,
+        topLinks,
+        automationFunnel,
+        catalogWords,
       },
       spoilerRules: spoilerRules.map((r) => ({
         book_id: r.book_id,

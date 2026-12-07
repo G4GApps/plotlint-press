@@ -1888,6 +1888,43 @@ test("Social Studio batch create, draft, edit/delete, publish-now, test-connecti
     const updatedPostRow = await db.prepare("SELECT title, body_html FROM posts WHERE id = 'harbor-update'").first();
     assert.equal(updatedPostRow.title, "Renamed Title");
     assert.match(updatedPostRow.body_html, /Preserved body paragraph/);
+
+    // Chart.js vendored bundle & Overview analytics payload
+    const chartJsRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/chart.js"),
+      env,
+      {},
+    );
+    assert.equal(chartJsRes.status, 200);
+    assert.match(chartJsRes.headers.get("content-type") || "", /javascript/);
+    const chartJsBody = await chartJsRes.text();
+    assert.ok(chartJsBody.length > 50000);
+    assert.match(chartJsBody, /Chart/);
+
+    const ovRes = await worker.fetch(
+      new Request("https://claravance.example/api/dashboard/overview", { headers: authHeaders }),
+      env,
+      {},
+    );
+    assert.equal(ovRes.status, 200);
+    const ovJson = await ovRes.json();
+    assert.ok(ovJson.analytics, "overview response should include analytics");
+    assert.ok(Array.isArray(ovJson.analytics.subscriberGrowth));
+    assert.ok(Array.isArray(ovJson.analytics.subscriberTags));
+    assert.ok(Array.isArray(ovJson.analytics.newsletterPerformance));
+    assert.ok(Array.isArray(ovJson.analytics.socialByPlatform));
+    assert.ok(Array.isArray(ovJson.analytics.topLinks));
+    assert.ok(Array.isArray(ovJson.analytics.catalogWords));
+
+    const chartDashRes = await worker.fetch(
+      new Request("https://claravance.example/dashboard"),
+      env,
+      {},
+    );
+    assert.equal(chartDashRes.status, 200);
+    const chartDashHtml = await chartDashRes.text();
+    assert.match(chartDashHtml, /\/api\/dashboard\/chart\.js/);
+    assert.match(chartDashHtml, /chart-ov-growth/);
   } finally {
     globalThis.fetch = originalFetch;
     db.close();
