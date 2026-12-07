@@ -299,8 +299,13 @@ export function renderLayout({
     : "";
 
   const bannerHtml = (announcements || [])
-    .map(
-      (a) => `<div class="announcement-banner" role="region" aria-label="Announcement">
+    .map((a) => {
+      const ctaUrl = String(a.cta_url || "").trim();
+      const opensModal = ctaUrl === "/newsletter" || ctaUrl === "#subscribe" || ctaUrl === "#footer-subscribe-form";
+      const modalAttrs = opensModal
+        ? ` data-open-subscribe-modal="1"${a.title ? ` data-modal-title="${escapeHtml(a.title)}"` : ""}`
+        : "";
+      return `<div class="announcement-banner" role="region" aria-label="Announcement">
   <div class="container announcement-inner">
     <div class="announcement-copy">
       ${a.eyebrow ? `<span class="eyebrow">${escapeHtml(a.eyebrow)}</span>` : ""}
@@ -309,12 +314,12 @@ export function renderLayout({
     </div>
     ${
       a.cta_label && a.cta_url
-        ? `<a class="announcement-cta" href="${escapeHtml(a.cta_url)}">${escapeHtml(a.cta_label)} <span aria-hidden="true">&rarr;</span></a>`
+        ? `<a class="announcement-cta" href="${escapeHtml(a.cta_url)}"${modalAttrs}>${escapeHtml(a.cta_label)} <span aria-hidden="true">&rarr;</span></a>`
         : ""
     }
   </div>
-</div>`,
-    )
+</div>`;
+    })
     .join("\n");
 
   const jsonLdScripts = (Array.isArray(jsonLd) ? jsonLd : jsonLd ? [jsonLd] : [])
@@ -2021,6 +2026,74 @@ ${jsonLdScripts}
       .praise-grid,
       .shelf-grid { grid-template-columns: minmax(0, 1fr); }
     }
+    /* Reader Signup Modal */
+    .press-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      background: rgba(13, 19, 29, 0.74);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.25rem;
+      overflow-y: auto;
+    }
+    .press-modal {
+      position: relative;
+      width: min(640px, 100%);
+      background-color: var(--card);
+      color: var(--ink);
+      border: 1px solid var(--rule-strong);
+      border-top: 4px solid var(--accent);
+      border-radius: 18px;
+      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.44);
+      padding: 1.75rem 1.85rem;
+      margin: auto;
+    }
+    .press-modal-close {
+      position: absolute;
+      top: 0.85rem;
+      right: 0.85rem;
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid var(--rule-strong);
+      background: var(--paper-alt);
+      color: var(--ink);
+      font-size: 1.35rem;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .press-modal-close:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .press-modal-grid {
+      display: grid;
+      grid-template-columns: 158px minmax(0, 1fr);
+      gap: 1.5rem;
+      align-items: center;
+    }
+    .press-modal-perks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.9rem;
+      list-style: none;
+      padding: 0;
+      margin: 0.55rem 0 0.85rem;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--sage);
+    }
+    @media (max-width: 620px) {
+      .press-modal { padding: 1.4rem 1.2rem; }
+      .press-modal-grid { grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
+      .press-modal-cover { max-width: 132px; margin: 0 auto; }
+    }
   </style>
 </head>
 <body class="theme-${escapeHtml(theme)}${dashboardShell ? " is-dashboard-shell" : ""}${hasFullBleedTop ? " has-launch-hero" : ""}">
@@ -2063,7 +2136,23 @@ ${jsonLdScripts}
   ${
     dashboardShell
       ? ""
-      : `<footer class="site-footer">
+      : (() => {
+          const m = config?.reader_magnet;
+          const hasMagnet = Boolean(m && m.title);
+          const mTag = hasMagnet ? String(m.tag || "reader-magnet").trim() || "reader-magnet" : "";
+          const mCta = hasMagnet ? String(m.cta_label || "Send Me the Free Bonus").trim() : "Subscribe Free";
+          const mDesc = hasMagnet
+            ? String(m.description || "").trim() || subscribeBlurb
+            : subscribeBlurb;
+          const mCover =
+            hasMagnet && m.cover_path
+              ? `<div class="press-modal-cover">${renderBook3d({ coverPath: m.cover_path, title: m.title })}</div>`
+              : "";
+          const defaultModalTitle = hasMagnet
+            ? `Follow ${authorName} & Get ${m.title}`
+            : `Follow ${authorName}`;
+
+          return `<footer class="site-footer">
     <div class="container footer-grid">
       <div>
         <strong>${escapeHtml(newsletterName)}</strong>
@@ -2084,7 +2173,37 @@ ${jsonLdScripts}
         <p id="footer-subscribe-msg" class="muted" role="status" aria-live="polite"></p>
       </div>
     </div>
-  </footer>`
+  </footer>
+  <div id="press-subscribe-modal" class="press-modal-backdrop" hidden>
+    <div class="press-modal" role="dialog" aria-modal="true" aria-labelledby="press-modal-title">
+      <button type="button" id="press-modal-close" class="press-modal-close" aria-label="Close signup dialog">&times;</button>
+      <div class="${mCover ? "press-modal-grid" : ""}">
+        ${mCover}
+        <div>
+          <div class="kicker">${escapeHtml(hasMagnet ? "Free Subscriber Bonus · Zero Spoilers" : `${newsletterName} · Zero Spoilers`)}</div>
+          <h2 id="press-modal-title" style="padding-right:2.2rem;margin-bottom:0.5rem;">${escapeHtml(defaultModalTitle)}</h2>
+          <p style="margin:0 0 0.5rem;">${escapeHtml(mDesc)}</p>
+          <ul class="press-modal-perks">
+            ${hasMagnet ? "<li>Free EPUB bonus included</li>" : ""}
+            <li>New chapter &amp; release alerts</li>
+            <li>Zero spoilers, ever</li>
+          </ul>
+          <form id="modal-subscribe-form" class="subscribe-form" method="post" action="/api/subscribe">
+            <label class="sr-only" for="modal-subscribe-email">Email address to follow ${escapeHtml(authorName)}</label>
+            <input id="modal-subscribe-email" type="email" name="email" autocomplete="email" placeholder="you@example.com" required>
+            ${mTag ? `<input type="hidden" name="tag" value="${escapeHtml(mTag)}">` : ""}
+            <div class="hp-field" aria-hidden="true">
+              <label>Company <input type="text" name="company" tabindex="-1" autocomplete="off"></label>
+            </div>
+            ${turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(turnstileSiteKey)}" style="flex-basis:100%;"></div>` : ""}
+            <button class="btn" type="submit">${escapeHtml(mCta)}</button>
+          </form>
+          <p id="modal-subscribe-msg" class="muted" data-subscribe-msg role="status" aria-live="polite" style="margin:0.55rem 0 0;"></p>
+        </div>
+      </div>
+    </div>
+  </div>`;
+        })()
   }
   <script>
     (function () {
@@ -2107,6 +2226,46 @@ ${jsonLdScripts}
           if (e.key === "Escape" && !mNav.hidden) {
             setMenu(false, true);
           }
+        });
+      }
+      var subModal = document.getElementById("press-subscribe-modal");
+      var subClose = document.getElementById("press-modal-close");
+      var subTitle = document.getElementById("press-modal-title");
+      var subEmail = document.getElementById("modal-subscribe-email");
+      var defaultSubTitle = subTitle ? subTitle.textContent : "";
+      var lastSubTrigger = null;
+      function openSubModal(trigger) {
+        if (!subModal) return;
+        lastSubTrigger = trigger || document.activeElement;
+        if (subTitle) {
+          var customTitle = trigger && trigger.getAttribute("data-modal-title");
+          subTitle.textContent = customTitle || defaultSubTitle;
+        }
+        subModal.hidden = false;
+        document.body.style.overflow = "hidden";
+        if (subEmail) setTimeout(function () { subEmail.focus(); }, 20);
+      }
+      function closeSubModal() {
+        if (!subModal || subModal.hidden) return;
+        subModal.hidden = true;
+        document.body.style.overflow = "";
+        if (lastSubTrigger && typeof lastSubTrigger.focus === "function") {
+          lastSubTrigger.focus();
+        }
+      }
+      if (subModal) {
+        document.addEventListener("click", function (e) {
+          var trig = e.target && e.target.closest && e.target.closest("[data-open-subscribe-modal], a[href='#footer-subscribe-form'], a[href='#subscribe']");
+          if (!trig) return;
+          e.preventDefault();
+          openSubModal(trig);
+        });
+        if (subClose) subClose.addEventListener("click", closeSubModal);
+        subModal.addEventListener("click", function (e) {
+          if (e.target === subModal) closeSubModal();
+        });
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape" && !subModal.hidden) closeSubModal();
         });
       }
       var forms = document.querySelectorAll("form.subscribe-form");
@@ -2575,7 +2734,7 @@ export function renderBookDetailPage({ config, book, seriesBooks = [], announcem
     <h2 style="text-align:center;margin-bottom:1.35rem;">${escapeHtml(artifacts.sample_title || "Chapter 1 Excerpt")}</h2>
     <div class="excerpt-prose">
       ${sampleParagraphs.map((p, idx) => `<p${idx === 0 ? ' class="dropcap"' : ""}>${escapeHtml(p)}</p>`).join("\n      ")}
-      <p style="margin-top:1.5rem;text-align:center;"><a class="btn btn-outline" href="#footer-subscribe-form">Follow ${escapeHtml(authorName)} for New Chapters &amp; Releases</a></p>
+      <p style="margin-top:1.5rem;text-align:center;"><a class="btn btn-outline" href="#footer-subscribe-form" data-open-subscribe-modal="1" data-modal-title="Follow ${escapeHtml(authorName)} for New Chapters &amp; Releases">Follow ${escapeHtml(authorName)} for New Chapters &amp; Releases</a></p>
     </div>
   </div>
 </section>`
@@ -2720,6 +2879,7 @@ export function renderBlogPost({ config, post, announcements = [] }) {
       : ""
   }
   <div>${post.body_html || ""}</div>
+  <p style="margin-top:1.75rem;"><a class="btn btn-outline" href="#footer-subscribe-form" data-open-subscribe-modal="1" data-modal-title="Follow ${escapeHtml(authorName)} for New Dispatches &amp; Releases">Follow ${escapeHtml(authorName)} for New Dispatches &amp; Releases</a></p>
 </article>`;
 
   const postLd = {
@@ -2877,7 +3037,7 @@ export function renderNewsletterArchive({ config, issues = [], announcements = [
   <h2>Join ${escapeHtml(name)}</h2>
   <p>${escapeHtml(newsletterBlurb)}</p>
   <div class="hero-actions" style="margin-top:0.85rem;">
-    <a class="btn" href="#footer-subscribe-form">Subscribe Free Below</a>
+    <a class="btn" href="#footer-subscribe-form" data-open-subscribe-modal="1">Subscribe Free</a>
     <a class="btn btn-outline" href="/books">Browse Books &amp; Excerpts</a>
   </div>
 </section>`;
